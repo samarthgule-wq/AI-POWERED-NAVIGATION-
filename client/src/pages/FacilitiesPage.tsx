@@ -1,0 +1,506 @@
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  MapPin,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  Route,
+  Star,
+  Volume2,
+} from 'lucide-react';
+import type { AccessibilityFacility, FacilityCategory } from '../types';
+import { AppShell } from '../components/layout/AppShell';
+import { InteractiveMap } from '../components/map/InteractiveMap';
+import {
+  Badge,
+  Button,
+  Card,
+  FieldLabel,
+  Input,
+  Select,
+  Textarea,
+} from '../components/ui/Primitives';
+import { useAuth } from '../contexts/AuthContext';
+import {
+  useAccessibility,
+  useAccessibilityConfig,
+  useNotificationEngine,
+} from '../contexts/AccessibilityContext';
+import { api } from '../lib/api';
+import { formatDistance, haversineDistanceMeters, requestBrowserLocation } from '../lib/geo';
+import { offlineDb } from '../lib/offlineDb';
+import { speakText } from '../lib/speech';
+
+const FACILITY_CATEGORIES: Array<{ value: FacilityCategory; label: string }> = [
+  { value: 'HOSPITAL', label: 'Hospitals' },
+  { value: 'PHARMACY', label: 'Pharmacies' },
+  { value: 'ACCESSIBLE_RESTROOM', label: 'Accessible Restrooms' },
+  { value: 'RAMP', label: 'Ramps' },
+  { value: 'ELEVATOR', label: 'Elevators' },
+  { value: 'WHEELCHAIR_ENTRANCE', label: 'Accessible Entrances' },
+  { value: 'TRANSIT_STATION', label: 'Public Transport' },
+  { value: 'ACCESSIBLE_PARKING', label: 'Parking' },
+  { value: 'PEDESTRIAN_CROSSING', label: 'Pedestrian Crossings' },
+];
+
+export function FacilitiesPage() {
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const { isBlind, isNonSpeaking, preferences } = useAccessibility();
+  const config = useAccessibilityConfig();
+  const { notify } = useNotificationEngine();
+  const queryClient = useQueryClient();
+  const [askCardText, setAskCardText] = useState<string | null>(null);
+
+  const [selectedCategory, setSelectedCategory] = useState<string>(
+    searchParams.get('category') ?? 'ALL'
+  );
+  const [userCoords, setUserCoords] = useState<[number, number] | null>(null);
+  const [osmFacilities, setOsmFacilities] = useState<AccessibilityFacility[]>([]);
+  const [osmNote, setOsmNote] = useState<string | null>(null);
+
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState<FacilityCategory>('RAMP');
+  const [address, setAddress] = useState('');
+  const [details, setDetails] = useState('');
+  const [lat, setLat] = useState('37.7785');
+  const [lng, setLng] = useState('-122.4175');
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+
+  useEffect(() => {
+    requestBrowserLocation().then((res) => {
+      if (res.state === 'GRANTED') {
+        setUserCoords([res.coords.lat, res.coords.lng]);
+        setLat(res.coords.lat.toFixed(5));
+        setLng(res.coords.lng.toFixed(5));
+      }
+    });
+  }, []);
+
+  const facilitiesQuery = useQuery({
+    queryKey: ['facilities', selectedCategory],
+    queryFn: async () => {
+      try {
+        const res = await api.facilities.list(
+          selectedCategory !== 'ALL'
+            ? { category: selectedCategory as FacilityCategory }
+            : undefined
+        );
+        await offlineDb.cacheFacilities(res.facilities);
+        return res.facilities;
+      } catch {
+        const cached = await offlineDb.getCachedFacilities();
+        return selectedCategory !== 'ALL'
+          ? cached.filter((f) => f.category === selectedCategory)
+          : cached;
+      }
+    },
+  });
+
+  async function handleFetchOsmNearby() {
+    const center = userCoords ?? [37.7785, -122.4175];
+    setOsmNote('Querying OpenStreetMap Overpass API...');
+    try {
+      const res = await api.facilities.osmNearby(center[0], center[1], 1500);
+      setOsmFacilities(res.osmFacilities);
+      setOsmNote(
+        res.available
+          ? `Loaded ${res.osmFacilities.length} live OpenStreetMap accessibility point(s).`
+          : 'Live Overpass API unreachable right now; showing database-verified facilities.'
+      );
+    } catch {
+      setOsmNote('Unable to query Overpass API right now.');
+    }
+  }
+
+  async function handleCreateFacility(e: React.FormEvent) {
+    e.preventDefault();
+    setSubmitError(null);
+    try {
+      await api.facilities.create({
+        name,
+        category,
+        address,
+        latitude: Number(lat),
+        longitude: Number(lng),
+        details,
+      });
+      setShowAddForm(false);
+      setName('');
+      setAddress('');
+      setDetails('');
+      void queryClient.invalidateQueries({ queryKey: ['facilities'] });
+      notify({
+        title: 'Facility Submitted',
+        message: `${name} was submitted for community verification.`,
+        priority: 'LOW',
+        category: 'SYSTEM',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to submit facility.';
+      setSubmitError(msg);
+      if (config.isBlind) {
+        notify({ title: 'Submission Error', message: msg, priority: 'HIGH', category: 'SYSTEM' });
+      }
+    }
+  }
+
+  async function handleSubmitReview(facilityId: string) {
+    if (!reviewComment.trim()) return;
+    try {
+      await api.facilities.addReview(facilityId, {
+        rating: reviewRating,
+        comment: reviewComment.trim(),
+      });
+      setReviewingId(null);
+      setReviewComment('');
+      void queryClient.invalidateQueries({ queryKey: ['facilities'] });
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Failed to post review.');
+    }
+  }
+
+  const combinedFacilities = [
+    ...(facilitiesQuery.data ?? []),
+    ...osmFacilities.filter((o) =>
+      selectedCategory === 'ALL' ? true : o.category === selectedCategory
+    ),
+  ];
+
+  return (
+    <AppShell
+      title="Nearby Accessibility Facilities"
+      subtitle="Explore verified ramps, elevators, step-free entrances, restrooms, hospitals, and transit stations."
+    >
+      <div className="space-y-6">
+        <Card className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant={selectedCategory === 'ALL' ? 'primary' : 'outline'}
+                onClick={() => setSelectedCategory('ALL')}
+              >
+                All Categories
+              </Button>
+              {FACILITY_CATEGORIES.map((cat) => (
+                <Button
+                  key={cat.value}
+                  size="sm"
+                  variant={selectedCategory === cat.value ? 'primary' : 'outline'}
+                  onClick={() => setSelectedCategory(cat.value)}
+                >
+                  {cat.label}
+                </Button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {(isBlind || preferences.voiceInstructions) && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    const ref = userCoords ?? [37.7785, -122.4175];
+                    const msg = combinedFacilities
+                      .slice(0, 5)
+                      .map((f) => {
+                        const d = Math.round(
+                          haversineDistanceMeters(ref[0], ref[1], f.latitude, f.longitude)
+                        );
+                        return `${f.name}, ${formatDistance(d)} away at ${f.address}`;
+                      })
+                      .join('. ');
+                    speakText(msg || 'No facilities found in this category.', {
+                      volume: preferences.alertVolume,
+                      lang: preferences.preferredLanguage,
+                    });
+                  }}
+                >
+                  <Volume2 className="h-4 w-4" aria-hidden="true" />
+                  Speak List
+                </Button>
+              )}
+              <Button size="sm" variant="outline" onClick={handleFetchOsmNearby}>
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                Sync OSM Nearby
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => setShowAddForm((v) => !v)}
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Add Facility
+              </Button>
+            </div>
+          </div>
+
+          {osmNote && (
+            <p className="text-xs text-[var(--text-secondary)]">{osmNote}</p>
+          )}
+
+          {showAddForm && (
+            <form
+              onSubmit={handleCreateFacility}
+              className="elevated-card rounded-2xl p-4 space-y-4"
+            >
+              <h2 className="text-base font-bold">Submit Community Accessibility Facility</h2>
+              {!user && (
+                <p className="text-xs text-amber-700 dark:text-amber-300">
+                  Please sign in first to submit a new facility to the community directory.
+                </p>
+              )}
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <FieldLabel htmlFor="fac-name">Facility Name</FieldLabel>
+                  <Input
+                    id="fac-name"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Central Library West Ramp"
+                  />
+                </div>
+                <div>
+                  <FieldLabel htmlFor="fac-cat">Category</FieldLabel>
+                  <Select
+                    id="fac-cat"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as FacilityCategory)}
+                  >
+                    {FACILITY_CATEGORIES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <div>
+                  <FieldLabel htmlFor="fac-addr">Address</FieldLabel>
+                  <Input
+                    id="fac-addr"
+                    required
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    placeholder="100 Larkin St"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <FieldLabel htmlFor="fac-lat">Latitude</FieldLabel>
+                    <Input
+                      id="fac-lat"
+                      value={lat}
+                      onChange={(e) => setLat(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel htmlFor="fac-lng">Longitude</FieldLabel>
+                    <Input
+                      id="fac-lng"
+                      value={lng}
+                      onChange={(e) => setLng(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+              <div>
+                <FieldLabel htmlFor="fac-details">Accessibility Details</FieldLabel>
+                <Textarea
+                  id="fac-details"
+                  rows={2}
+                  required
+                  value={details}
+                  onChange={(e) => setDetails(e.target.value)}
+                  placeholder="Describe door width, ramp slope, tactile cues, elevator availability..."
+                />
+              </div>
+              {submitError && (
+                <p className="text-xs text-red-600" role="alert">
+                  {submitError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" onClick={() => setShowAddForm(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={!user}>
+                  Submit Facility
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {!config.isBlind && (
+            <InteractiveMap
+              center={userCoords ?? [37.7785, -122.4175]}
+              userLocation={userCoords}
+              facilities={combinedFacilities}
+              onMapClick={(clickLat, clickLng) => {
+                if (showAddForm) {
+                  setLat(clickLat.toFixed(5));
+                  setLng(clickLng.toFixed(5));
+                }
+              }}
+              heightClass="h-[340px]"
+            />
+          )}
+        </Card>
+
+        <div className="grid md:grid-cols-2 gap-4">
+          {combinedFacilities.map((fac) => (
+            <Card key={fac.id} className="space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                    <Badge tone="blue">{fac.category.replace(/_/g, ' ')}</Badge>
+                    <Badge
+                      tone={
+                        fac.verificationStatus === 'VERIFIED'
+                          ? 'green'
+                          : fac.verificationStatus === 'PENDING'
+                            ? 'amber'
+                            : 'slate'
+                      }
+                    >
+                      {fac.verificationStatus} &bull; {fac.source}
+                    </Badge>
+                  </div>
+                  <h3 className="text-base font-bold">{fac.name}</h3>
+                  <p className="text-xs text-[var(--text-secondary)] flex items-center gap-1 mt-0.5">
+                    <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                    {fac.address}
+                  </p>
+                </div>
+
+                <div className="flex gap-1.5">
+                  {isNonSpeaking && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        setAskCardText(
+                          `Excuse me, I cannot speak. Please help me reach ${fac.name} (${fac.address}).`
+                        )
+                      }
+                    >
+                      <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                      Ask
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() =>
+                      navigate(
+                        `/routes?destLat=${fac.latitude}&destLng=${fac.longitude}&destLabel=${encodeURIComponent(fac.name)}`
+                      )
+                    }
+                  >
+                    <Route className="h-4 w-4" aria-hidden="true" />
+                    Route
+                  </Button>
+                </div>
+              </div>
+
+              <p className="text-sm text-[var(--text-secondary)]">{fac.details}</p>
+
+              {/* Reviews */}
+              {fac.reviews.length > 0 && (
+                <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
+                  <p className="text-xs font-bold">Community Reviews ({fac.reviews.length})</p>
+                  {fac.reviews.slice(0, 2).map((rev) => (
+                    <div key={rev.id} className="elevated-card rounded-xl p-2 text-xs">
+                      <span className="font-semibold">{rev.authorName}</span> &bull;{' '}
+                      <span className="text-amber-600">{rev.rating}/5 ★</span>: {rev.comment}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {!fac.id.startsWith('osm-') && (
+                <div>
+                  {reviewingId === fac.id ? (
+                    <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
+                      <div className="flex items-center gap-2">
+                        <Select
+                          value={reviewRating}
+                          onChange={(e) => setReviewRating(Number(e.target.value))}
+                          className="w-28"
+                        >
+                          <option value={5}>5 Stars</option>
+                          <option value={4}>4 Stars</option>
+                          <option value={3}>3 Stars</option>
+                          <option value={2}>2 Stars</option>
+                          <option value={1}>1 Star</option>
+                        </Select>
+                        <Input
+                          value={reviewComment}
+                          onChange={(e) => setReviewComment(e.target.value)}
+                          placeholder="Share accessibility feedback..."
+                        />
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <Button size="sm" variant="outline" onClick={() => setReviewingId(null)}>
+                          Cancel
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={!user}
+                          onClick={() => handleSubmitReview(fac.id)}
+                        >
+                          Post Review
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setReviewingId(fac.id)}
+                    >
+                      <Star className="h-4 w-4" aria-hidden="true" />
+                      Write Review
+                    </Button>
+                  )}
+                </div>
+              )}
+            </Card>
+          ))}
+        </div>
+
+        {askCardText && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 bg-[#0A1628] text-white p-6 flex flex-col items-center justify-center text-center gap-6"
+          >
+            <p className="text-3xl sm:text-5xl font-extrabold max-w-3xl">{askCardText}</p>
+            <div className="flex gap-3">
+              <Button size="lg" onClick={() => speakText(askCardText)}>
+                Speak Aloud
+              </Button>
+              <Button
+                size="lg"
+                variant="outline"
+                className="bg-white/10 text-white border-slate-500"
+                onClick={() => setAskCardText(null)}
+              >
+                Close
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </AppShell>
+  );
+}

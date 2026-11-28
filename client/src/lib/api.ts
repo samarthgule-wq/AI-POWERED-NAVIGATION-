@@ -1,0 +1,362 @@
+import type {
+  AccessibilityFacility,
+  AccessibilityMode,
+  AccessibilityReport,
+  AdminDashboardStats,
+  EmergencyEvent,
+  FacilityCategory,
+  GeocodeResult,
+  NavigationHistoryItem,
+  ObstacleDetectionRecord,
+  PublicUser,
+  ReportCategory,
+  SavedDestination,
+  SavedPhrase,
+  ScoredRouteOption,
+  TrustedContact,
+  UserFeedback,
+  UserPreferences,
+  UserRole,
+  VerificationStatus,
+} from '../types';
+
+function resolveApiBase(): string {
+  const raw = import.meta.env.VITE_API_URL?.trim();
+  if (!raw) return '/api';
+  const clean = raw.replace(/\/+$/, '');
+  if (clean.endsWith('/api')) return clean;
+  return `${clean}/api`;
+}
+
+const API_BASE = resolveApiBase();
+const TOKEN_KEY = 'naviguide_auth_token';
+
+export function getStoredToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setStoredToken(token: string | null): void {
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((init?.headers as Record<string, string>) ?? {}),
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers,
+  });
+
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : {};
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+export const api = {
+  auth: {
+    register: (payload: { email: string; password: string; fullName: string }) =>
+      request<{ user: PublicUser; token: string }>('/auth/register', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    login: (payload: { email: string; password: string }) =>
+      request<{ user: PublicUser; token: string }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    me: () => request<{ user: PublicUser }>('/auth/me'),
+    updatePreferences: (
+      payload: Partial<UserPreferences> & { fullName?: string; onboarded?: boolean }
+    ) =>
+      request<{ user: PublicUser }>('/auth/preferences', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+  },
+
+  routes: {
+    plan: (payload: {
+      origin: { lat: number; lng: number; label: string };
+      destination: { lat: number; lng: number; label: string };
+      mode: AccessibilityMode;
+      preferences?: Partial<UserPreferences>;
+    }) =>
+      request<{ routes: ScoredRouteOption[] }>('/routes/plan', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    reroute: (payload: {
+      origin: { lat: number; lng: number; label: string };
+      destination: { lat: number; lng: number; label: string };
+      mode: AccessibilityMode;
+      blockedPoint: {
+        lat: number;
+        lng: number;
+        reason: string;
+        category: ReportCategory;
+      };
+      currentRouteCoordinates?: Array<[number, number]>;
+    }) =>
+      request<{
+        affectedSegmentDetected: boolean;
+        report: AccessibilityReport;
+        recommendedRoute: ScoredRouteOption;
+        alternatives: ScoredRouteOption[];
+        voiceWarning: string;
+        rerouteReason: string;
+      }>('/routes/reroute', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    geocode: (query: string) =>
+      request<{ results: GeocodeResult[]; source: string }>(
+        `/routes/geocode?q=${encodeURIComponent(query)}`
+      ),
+  },
+
+  facilities: {
+    list: (params?: {
+      category?: FacilityCategory;
+      lat?: number;
+      lng?: number;
+      radius?: number;
+    }) => {
+      const qs = new URLSearchParams();
+      if (params?.category) qs.set('category', params.category);
+      if (params?.lat !== undefined) qs.set('lat', String(params.lat));
+      if (params?.lng !== undefined) qs.set('lng', String(params.lng));
+      if (params?.radius !== undefined) qs.set('radius', String(params.radius));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return request<{ facilities: AccessibilityFacility[] }>(`/facilities${suffix}`);
+    },
+    create: (payload: {
+      name: string;
+      category: FacilityCategory;
+      address: string;
+      latitude: number;
+      longitude: number;
+      details: string;
+    }) =>
+      request<{ facility: AccessibilityFacility }>('/facilities', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    addReview: (id: string, payload: { rating: number; comment: string }) =>
+      request<{ facility: AccessibilityFacility }>(`/facilities/${id}/reviews`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    osmNearby: (lat: number, lng: number, radius = 1200) =>
+      request<{ osmFacilities: AccessibilityFacility[]; available: boolean }>(
+        '/facilities/osm-nearby',
+        {
+          method: 'POST',
+          body: JSON.stringify({ lat, lng, radius }),
+        }
+      ),
+  },
+
+  reports: {
+    list: (status?: VerificationStatus) =>
+      request<{ reports: AccessibilityReport[] }>(
+        status ? `/reports?status=${encodeURIComponent(status)}` : '/reports'
+      ),
+    create: (payload: {
+      category: ReportCategory;
+      description: string;
+      latitude: number;
+      longitude: number;
+      address?: string;
+      photo?: { mimeType: string; dataUrl: string };
+    }) =>
+      request<{ report: AccessibilityReport }>('/reports', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    syncBatch: (
+      reports: Array<{
+        category: ReportCategory;
+        description: string;
+        latitude: number;
+        longitude: number;
+        address?: string;
+        photo?: { mimeType: string; dataUrl: string };
+      }>
+    ) =>
+      request<{ synced: AccessibilityReport[]; count: number }>('/reports/sync', {
+        method: 'POST',
+        body: JSON.stringify({ reports }),
+      }),
+  },
+
+  history: {
+    list: () => request<{ history: NavigationHistoryItem[] }>('/history'),
+    create: (payload: Omit<NavigationHistoryItem, 'id' | 'userId' | 'createdAt'>) =>
+      request<{ entry: NavigationHistoryItem }>('/history', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    listDestinations: () =>
+      request<{ destinations: SavedDestination[] }>('/history/destinations'),
+    saveDestination: (payload: {
+      label: string;
+      address: string;
+      latitude: number;
+      longitude: number;
+      category?: string;
+    }) =>
+      request<{ destination: SavedDestination }>('/history/destinations', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    deleteDestination: (id: string) =>
+      request<{ deleted: boolean }>(`/history/destinations/${id}`, {
+        method: 'DELETE',
+      }),
+  },
+
+  detections: {
+    list: () => request<{ detections: ObstacleDetectionRecord[] }>('/detections'),
+    create: (payload: {
+      label: string;
+      confidence: number;
+      position: 'LEFT' | 'CENTER' | 'RIGHT';
+      source: 'TFJS_COCO_SSD' | 'SIMULATED_DEMO';
+      latitude?: number | null;
+      longitude?: number | null;
+      snapshotNote?: string | null;
+    }) =>
+      request<{ detection: ObstacleDetectionRecord }>('/detections', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+  },
+
+  admin: {
+    stats: () =>
+      request<{
+        stats: AdminDashboardStats;
+        reports: AccessibilityReport[];
+        facilities: AccessibilityFacility[];
+        users?: PublicUser[];
+        feedback?: UserFeedback[];
+      }>('/admin/stats'),
+    listUsers: () => request<{ users: PublicUser[] }>('/admin/users'),
+    updateUserRole: (id: string, role: UserRole) =>
+      request<{ user: PublicUser }>(`/admin/users/${id}/role`, {
+        method: 'PATCH',
+        body: JSON.stringify({ role }),
+      }),
+    moderateReport: (
+      id: string,
+      payload: { status: VerificationStatus; adminNote?: string }
+    ) =>
+      request<{ report: AccessibilityReport }>(`/admin/reports/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+    moderateFacility: (
+      id: string,
+      payload: { status: VerificationStatus; adminNote?: string }
+    ) =>
+      request<{ facility: AccessibilityFacility }>(`/admin/facilities/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+    moderateFeedback: (
+      id: string,
+      payload: { status: UserFeedback['status']; adminNote?: string }
+    ) =>
+      request<{ feedback: UserFeedback }>(`/admin/feedback/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+  },
+
+  emergency: {
+    listContacts: () => request<{ contacts: TrustedContact[] }>('/emergency/contacts'),
+    createContact: (payload: {
+      contactName: string;
+      contactDetails: string;
+      relationship?: string;
+      permissionSettings?: { shareLocation: boolean; allowEmergencyAlerts: boolean };
+    }) =>
+      request<{ contact: TrustedContact }>('/emergency/contacts', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    deleteContact: (id: string) =>
+      request<{ deleted: boolean }>(`/emergency/contacts/${id}`, {
+        method: 'DELETE',
+      }),
+    listEvents: () => request<{ events: EmergencyEvent[] }>('/emergency/events'),
+    triggerSos: (payload: {
+      method: 'TEXT' | 'VOICE' | 'ONE_TAP';
+      message: string;
+      latitude?: number | null;
+      longitude?: number | null;
+      locationShared: boolean;
+    }) =>
+      request<{ event: EmergencyEvent; deliveryNotice: string }>('/emergency/sos', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    cancelSos: (id: string) =>
+      request<{ event: EmergencyEvent }>(`/emergency/sos/${id}/cancel`, {
+        method: 'PATCH',
+      }),
+  },
+
+  communication: {
+    listPhrases: () => request<{ phrases: SavedPhrase[] }>('/communication/phrases'),
+    createPhrase: (payload: {
+      phrase: string;
+      category?: string;
+      isQuickButton?: boolean;
+    }) =>
+      request<{ phrase: SavedPhrase }>('/communication/phrases', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    deletePhrase: (id: string) =>
+      request<{ deleted: boolean }>(`/communication/phrases/${id}`, {
+        method: 'DELETE',
+      }),
+    suggest: (draft: string, context?: string) =>
+      request<{
+        draft: string;
+        suggestions: string[];
+        requiresUserConfirmation: boolean;
+      }>('/communication/suggest', {
+        method: 'POST',
+        body: JSON.stringify({ draft, context }),
+      }),
+  },
+
+  feedback: {
+    list: () => request<{ feedback: UserFeedback[] }>('/feedback'),
+    create: (payload: {
+      category: UserFeedback['category'];
+      message: string;
+      rating: number;
+    }) =>
+      request<{ feedback: UserFeedback }>('/feedback', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+  },
+};

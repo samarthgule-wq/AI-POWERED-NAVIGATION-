@@ -1,0 +1,622 @@
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  AlertOctagon,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Camera,
+  CheckCircle2,
+  Map as MapIcon,
+  Maximize2,
+  Pause,
+  Play,
+  RotateCcw,
+  ShieldAlert,
+  Square,
+  Vibrate,
+  Volume2,
+  X,
+} from 'lucide-react';
+import type {
+  AccessibilityMode,
+  ReportCategory,
+  ScoredRouteOption,
+} from '../types';
+import { AppShell } from '../components/layout/AppShell';
+import { InteractiveMap } from '../components/map/InteractiveMap';
+import { VoiceAssistantWidget } from '../components/voice/VoiceAssistantWidget';
+import {
+  Badge,
+  Button,
+  Card,
+  FieldLabel,
+  Input,
+  Select,
+} from '../components/ui/Primitives';
+import {
+  useAccessibility,
+  useAccessibilityConfig,
+  useNotificationEngine,
+} from '../contexts/AccessibilityContext';
+import { useAuth } from '../contexts/AuthContext';
+import { api } from '../lib/api';
+import { formatDistance, formatDuration } from '../lib/geo';
+import { speakText, stopSpeaking } from '../lib/speech';
+import { VIBRATION_PATTERNS } from '../lib/alertEngine';
+
+const ACTIVE_ROUTE_KEY = 'naviguide_active_route';
+
+interface StoredActiveRoute {
+  route: ScoredRouteOption;
+  origin: { lat: number; lng: number; label: string };
+  destination: { lat: number; lng: number; label: string };
+  mode: AccessibilityMode;
+}
+
+export function LiveNavigationPage() {
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const { preferences, announce } = useAccessibility();
+  const config = useAccessibilityConfig();
+  const { notify } = useNotificationEngine();
+
+  const [session, setSession] = useState<StoredActiveRoute | null>(() => {
+    try {
+      const raw = localStorage.getItem(ACTIVE_ROUTE_KEY);
+      return raw ? (JSON.parse(raw) as StoredActiveRoute) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const [stepIndex, setStepIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [trackingGps, setTrackingGps] = useState(false);
+  const [livePos, setLivePos] = useState<[number, number] | null>(null);
+  const [rerouteCount, setRerouteCount] = useState(0);
+  const [rerouteBanner, setRerouteBanner] = useState<string | null>(null);
+
+  const [showObstacleForm, setShowObstacleForm] = useState(false);
+  const [obstacleCategory, setObstacleCategory] =
+    useState<ReportCategory>('BLOCKED_PATHWAY');
+  const [obstacleReason, setObstacleReason] = useState(
+    'Sidewalk blocked ahead by construction barrier'
+  );
+  const [rerouting, setRerouting] = useState(false);
+  const [completed, setCompleted] = useState(false);
+  const [showMapForBlind, setShowMapForBlind] = useState(false);
+  const [showHelpCard, setShowHelpCard] = useState<string | null>(null);
+
+  const currentStep = session?.route.steps[stepIndex] ?? null;
+
+  // Dynamic step announcement adapted to the active profile via Notification Engine
+  useEffect(() => {
+    if (!session || !currentStep || paused || completed) return;
+    notify({
+      title: `Step ${stepIndex + 1} of ${session.route.steps.length}`,
+      message: `${currentStep.instruction} (${formatDistance(currentStep.distanceMeters)})`,
+      priority: 'MEDIUM',
+      category: 'NAVIGATION',
+      vibrationPattern: [...VIBRATION_PATTERNS.ROUTE_CHANGE],
+      dedupeKey: `nav-step-${session.route.id}-${stepIndex}`,
+    });
+  }, [stepIndex, paused, completed, session, currentStep, notify]);
+
+  useEffect(() => {
+    if (!trackingGps || !navigator.geolocation) return;
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        setLivePos([pos.coords.latitude, pos.coords.longitude]);
+      },
+      () => {
+        setTrackingGps(false);
+      },
+      { enableHighAccuracy: true, maximumAge: 5000 }
+    );
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [trackingGps]);
+
+  function handleRepeat() {
+    if (currentStep) {
+      announce(
+        `${currentStep.instruction}. Distance ${formatDistance(currentStep.distanceMeters)}.`,
+        { speak: config.spokenAlerts !== 'disabled' || config.isBlind }
+      );
+    }
+  }
+
+  function handleNextStep() {
+    if (!session) return;
+    if (stepIndex < session.route.steps.length - 1) {
+      setStepIndex((i) => i + 1);
+    } else {
+      void handleCompleteTrip();
+    }
+  }
+
+  async function handleCompleteTrip() {
+    if (!session) return;
+    setCompleted(true);
+    notify({
+      title: 'Destination Reached',
+      message: `You have arrived at ${session.destination.label}.`,
+      priority: 'HIGH',
+      category: 'ARRIVAL',
+      vibrationPattern: [...VIBRATION_PATTERNS.ARRIVAL],
+      dedupeKey: `arrival-${session.route.id}`,
+    });
+    if (user) {
+      try {
+        await api.history.create({
+          routeId: null,
+          originLabel: session.origin.label,
+          destinationLabel: session.destination.label,
+          destinationLat: session.destination.lat,
+          destinationLng: session.destination.lng,
+          mode: session.mode,
+          routeProfile: session.route.profile,
+          distanceMeters: session.route.distanceMeters,
+          durationSeconds: session.route.durationSeconds,
+          accessibilityScore: session.route.accessibilityScore,
+          reroutedCount: rerouteCount,
+          completed: true,
+        });
+      } catch {
+        // non-blocking if offline
+      }
+    }
+  }
+
+  function handleStopNavigation() {
+    stopSpeaking();
+    localStorage.removeItem(ACTIVE_ROUTE_KEY);
+    setSession(null);
+    navigate('/routes');
+  }
+
+  async function handleSmartReroute() {
+    if (!session) return;
+    setRerouting(true);
+    const blockedLat = livePos?.[0] ?? currentStep?.latitude ?? session.origin.lat;
+    const blockedLng = livePos?.[1] ?? currentStep?.longitude ?? session.origin.lng;
+
+    try {
+      const res = await api.routes.reroute({
+        origin: {
+          lat: livePos?.[0] ?? session.origin.lat,
+          lng: livePos?.[1] ?? session.origin.lng,
+          label: livePos ? 'Current GPS Position' : session.origin.label,
+        },
+        destination: session.destination,
+        mode: session.mode,
+        blockedPoint: {
+          lat: blockedLat,
+          lng: blockedLng,
+          reason: obstacleReason,
+          category: obstacleCategory,
+        },
+        currentRouteCoordinates: session.route.coordinates,
+      });
+
+      const nextSession: StoredActiveRoute = {
+        ...session,
+        route: res.recommendedRoute,
+      };
+      setSession(nextSession);
+      localStorage.setItem(ACTIVE_ROUTE_KEY, JSON.stringify(nextSession));
+      setStepIndex(0);
+      setRerouteCount((c) => c + 1);
+      setRerouteBanner(`${res.voiceWarning} ${res.rerouteReason}`);
+      setShowObstacleForm(false);
+
+      notify({
+        title: 'Smart Reroute Activated',
+        message: res.voiceWarning,
+        priority: 'HIGH',
+        category: 'OBSTACLE',
+        vibrationPattern: [...VIBRATION_PATTERNS.OBSTACLE],
+        dedupeKey: `reroute-${Date.now()}`,
+      });
+    } catch (err) {
+      setRerouteBanner(
+        err instanceof Error
+          ? `Rerouting failed: ${err.message}`
+          : 'Unable to recalculate route.'
+      );
+    } finally {
+      setRerouting(false);
+    }
+  }
+
+  if (!session) {
+    return (
+      <AppShell
+        title="Live Navigation"
+        subtitle={`${config.navigationPresentation.replace(/_/g, ' ')} presentation layer over shared routing engine.`}
+      >
+        <Card className="max-w-xl mx-auto text-center space-y-4 py-10">
+          <h2 className="text-xl font-bold">No Active Route Selected</h2>
+          <p className="text-sm text-[var(--text-secondary)]">
+            Choose a destination in the Accessible Route Planner first to start turn-by-turn guidance.
+          </p>
+          <Button size="lg" onClick={() => navigate('/routes')}>
+            Open Accessible Route Planner
+          </Button>
+        </Card>
+      </AppShell>
+    );
+  }
+
+  const centerPos: [number, number] =
+    livePos ??
+    (currentStep
+      ? [currentStep.latitude, currentStep.longitude]
+      : session.route.coordinates[0]);
+
+  const instructionLower = currentStep?.instruction.toLowerCase() ?? '';
+  const directionLabel = instructionLower.includes('left')
+    ? 'TURN LEFT'
+    : instructionLower.includes('right')
+      ? 'TURN RIGHT'
+      : 'PROCEED STRAIGHT';
+
+  return (
+    <AppShell
+      title="Live Navigation"
+      subtitle={`${session.origin.label} → ${session.destination.label}`}
+    >
+      <div className="space-y-5">
+        {rerouteBanner && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-amber-500/50 bg-amber-500/15 p-4 text-sm font-medium text-amber-900 dark:text-amber-100"
+          >
+            {rerouteBanner}
+          </div>
+        )}
+
+        {/* BLIND AUDIO-FIRST: Voice command control at top */}
+        {config.isBlind && (
+          <VoiceAssistantWidget
+            onRepeatDirections={handleRepeat}
+            onPauseNavigation={() => setPaused(true)}
+            onResumeNavigation={() => setPaused(false)}
+            onStopNavigation={handleStopNavigation}
+          />
+        )}
+
+        {/* Primary Instruction Card — Shared Engine, Profile-Adapted Presentation */}
+        <Card
+          className={`bg-[#0A1628] text-white space-y-5 ${
+            config.isDeaf
+              ? 'border-2 border-amber-400'
+              : config.isNonSpeaking
+                ? 'border-2 border-emerald-400'
+                : 'border-2 border-[#2563EB]'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone="green">
+                Score {session.route.accessibilityScore}/100
+              </Badge>
+              <Badge tone="blue">{config.navigationPresentation.replace(/_/g, ' ')}</Badge>
+              {config.isDeaf && (
+                <Badge tone="amber">
+                  <Vibrate className="h-3.5 w-3.5" aria-hidden="true" />
+                  Visual + Vibration Turns
+                </Badge>
+              )}
+              {paused && <Badge tone="amber">Paused</Badge>}
+            </div>
+            <span className="text-sm text-slate-300">
+              {formatDistance(session.route.distanceMeters)} &bull;{' '}
+              {formatDuration(session.route.durationSeconds)}
+            </span>
+          </div>
+
+          {completed ? (
+            <div className="py-4 space-y-3">
+              <div className="flex items-center gap-2 text-emerald-400">
+                <CheckCircle2 className="h-7 w-7" aria-hidden="true" />
+                <h2 className="text-2xl font-bold">Destination Reached</h2>
+              </div>
+              <p className="text-slate-200">
+                Arrived at {session.destination.label}. Trip recorded to your navigation history.
+              </p>
+              <Button onClick={handleStopNavigation}>Plan Another Route</Button>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-start gap-4">
+                {/* Large Directional Arrow (Extra prominent in Visual-First / Deaf mode) */}
+                <div
+                  className={`flex shrink-0 items-center justify-center rounded-2xl bg-[#2563EB] text-white ${
+                    config.isDeaf ? 'h-24 w-24' : 'h-16 w-16'
+                  }`}
+                  aria-hidden="true"
+                >
+                  {instructionLower.includes('left') ? (
+                    <ArrowLeft className={config.isDeaf ? 'h-14 w-14' : 'h-10 w-10'} />
+                  ) : instructionLower.includes('right') ? (
+                    <ArrowRight className={config.isDeaf ? 'h-14 w-14' : 'h-10 w-10'} />
+                  ) : (
+                    <ArrowUp className={config.isDeaf ? 'h-14 w-14' : 'h-10 w-10'} />
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs uppercase tracking-wider text-blue-300 font-bold">
+                      Step {stepIndex + 1} of {session.route.steps.length}
+                    </p>
+                    {config.isDeaf && (
+                      <span className="rounded bg-amber-400 px-2 py-0.5 text-xs font-extrabold text-slate-950">
+                        {directionLabel}
+                      </span>
+                    )}
+                    {currentStep && (
+                      <span className="text-xs font-bold text-slate-300">
+                        {formatDistance(currentStep.distanceMeters)}
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="text-2xl sm:text-3xl font-extrabold leading-snug" aria-live="polite">
+                    {currentStep?.instruction ?? 'Proceed along highlighted path.'}
+                  </h2>
+                  {currentStep?.accessibilityCue && (
+                    <p className="text-sm text-amber-300">{currentStep.accessibilityCue}</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Large Mobile-First Action Buttons */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {!config.isDeaf && (
+                  <Button size="lg" variant="primary" onClick={handleRepeat}>
+                    <Volume2 className="h-5 w-5" aria-hidden="true" />
+                    Repeat
+                  </Button>
+                )}
+                {config.isNonSpeaking && (
+                  <Button
+                    size="lg"
+                    variant="primary"
+                    onClick={() =>
+                      setShowHelpCard(
+                        `Please guide me to ${session.destination.label}. Current step: ${currentStep?.instruction ?? ''}`
+                      )
+                    }
+                  >
+                    <Maximize2 className="h-5 w-5" aria-hidden="true" />
+                    Ask Helper
+                  </Button>
+                )}
+                <Button
+                  size="lg"
+                  variant="secondary"
+                  onClick={() => setPaused((p) => !p)}
+                >
+                  {paused ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
+                  {paused ? 'Resume' : 'Pause'}
+                </Button>
+                <Button size="lg" variant="primary" onClick={handleNextStep}>
+                  <ArrowRight className="h-5 w-5" aria-hidden="true" />
+                  {stepIndex < session.route.steps.length - 1 ? 'Next Step' : 'Finish'}
+                </Button>
+                <Button size="lg" variant="danger" onClick={handleStopNavigation}>
+                  <Square className="h-5 w-5" aria-hidden="true" />
+                  Stop
+                </Button>
+              </div>
+            </>
+          )}
+        </Card>
+
+        {/* Non-Speaking Destination Communication Bar */}
+        {config.isNonSpeaking && (
+          <Card className="border-emerald-500/40 bg-emerald-500/10 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold">Destination Communication Assistant</p>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Show or speak your destination to anyone nearby if you need guidance.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() =>
+                  speakText(`Please take me to ${session.destination.label}.`, {
+                    volume: preferences.alertVolume,
+                    lang: preferences.preferredLanguage,
+                    rate: preferences.communicationPreferences?.speechRate ?? 0.98,
+                  })
+                }
+              >
+                <Volume2 className="h-4 w-4" aria-hidden="true" />
+                Speak Destination
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setShowHelpCard(`Please take me to this destination: ${session.destination.label}`)
+                }
+              >
+                <Maximize2 className="h-4 w-4" aria-hidden="true" />
+                Show Destination Card
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        {/* Smart Rerouting, GPS & AI Vision Controls */}
+        <div className="grid md:grid-cols-2 gap-4">
+          {!config.isBlind && !config.isNonSpeaking && (
+            <VoiceAssistantWidget
+              onRepeatDirections={handleRepeat}
+              onPauseNavigation={() => setPaused(true)}
+              onResumeNavigation={() => setPaused(false)}
+              onStopNavigation={handleStopNavigation}
+            />
+          )}
+
+          <Card className={config.isBlind || config.isNonSpeaking ? 'md:col-span-2 flex flex-wrap items-center justify-between gap-3' : 'flex flex-wrap items-center justify-between gap-3'}>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant={trackingGps ? 'primary' : 'outline'}
+                size="sm"
+                onClick={() => setTrackingGps((v) => !v)}
+              >
+                {trackingGps ? 'Live GPS Tracking: ON' : 'Enable Live GPS Watch'}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate('/vision')}
+              >
+                <Camera className="h-4 w-4" aria-hidden="true" />
+                Open AI Vision
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate('/emergency')}
+              >
+                <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+                Emergency SOS
+              </Button>
+              {config.isBlind && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowMapForBlind((v) => !v)}
+                >
+                  <MapIcon className="h-4 w-4" aria-hidden="true" />
+                  {showMapForBlind ? 'Hide Map' : 'Show Visual Map'}
+                </Button>
+              )}
+            </div>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => setShowObstacleForm((v) => !v)}
+            >
+              <AlertOctagon className="h-4 w-4" aria-hidden="true" />
+              Obstacle Ahead — Reroute
+            </Button>
+          </Card>
+        </div>
+
+        {showObstacleForm && (
+          <Card className="border-amber-500/50 space-y-4">
+            <h3 className="text-base font-bold flex items-center gap-2">
+              <RotateCcw className="h-5 w-5 text-amber-600" aria-hidden="true" />
+              Report Obstacle &amp; Smart Reroute
+            </h3>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Reporting an obstacle logs it for community verification, recalculates route accessibility scores, and selects a safer alternative corridor.
+            </p>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <FieldLabel htmlFor="reroute-cat">Obstacle Type</FieldLabel>
+                <Select
+                  id="reroute-cat"
+                  value={obstacleCategory}
+                  onChange={(e) => setObstacleCategory(e.target.value as ReportCategory)}
+                >
+                  <option value="BLOCKED_PATHWAY">Blocked Pathway</option>
+                  <option value="BROKEN_RAMP">Broken Ramp</option>
+                  <option value="CONSTRUCTION_BARRIER">Construction Barrier</option>
+                  <option value="NON_FUNCTIONAL_ELEVATOR">Non-Functional Elevator</option>
+                  <option value="UNSAFE_CROSSING">Unsafe Crossing</option>
+                </Select>
+              </div>
+              <div>
+                <FieldLabel htmlFor="reroute-reason">Description</FieldLabel>
+                <Input
+                  id="reroute-reason"
+                  value={obstacleReason}
+                  onChange={(e) => setObstacleReason(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setShowObstacleForm(false)}>
+                Cancel
+              </Button>
+              <Button variant="primary" onClick={handleSmartReroute} disabled={rerouting}>
+                {rerouting ? 'Recalculating...' : 'Submit & Recalculate Route'}
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        {/* Text Step-by-Step List (Screen-Reader & Text-First Friendly) */}
+        <Card className="space-y-3">
+          <h3 className="text-base font-bold">All Route Steps ({session.route.steps.length})</h3>
+          <ol className="space-y-2">
+            {session.route.steps.map((step, idx) => (
+              <li
+                key={idx}
+                className={`rounded-xl p-3 text-sm flex items-center justify-between gap-2 ${
+                  idx === stepIndex
+                    ? 'border-2 border-[#2563EB] bg-blue-500/10 font-bold'
+                    : 'elevated-card'
+                }`}
+              >
+                <span>
+                  {idx + 1}. {step.instruction}
+                </span>
+                <span className="text-xs text-[var(--text-secondary)] shrink-0">
+                  {formatDistance(step.distanceMeters)}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </Card>
+
+        {/* Map (Shown by default for Deaf & Non-Speaking; optional toggle for Blind) */}
+        {(!config.isBlind || showMapForBlind) && (
+          <Card>
+            <InteractiveMap
+              center={centerPos}
+              userLocation={livePos ?? [session.origin.lat, session.origin.lng]}
+              destination={session.destination}
+              routes={[session.route]}
+              selectedRouteId={session.route.id}
+              heightClass="h-[300px] sm:h-[380px]"
+            />
+          </Card>
+        )}
+
+        {showHelpCard && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 bg-[#0A1628] text-white p-6 flex flex-col items-center justify-center text-center gap-6"
+          >
+            <p className="text-3xl sm:text-5xl font-extrabold max-w-3xl">{showHelpCard}</p>
+            <div className="flex gap-3">
+              <Button size="lg" onClick={() => speakText(showHelpCard)}>
+                <Volume2 className="h-5 w-5" aria-hidden="true" />
+                Speak Aloud
+              </Button>
+              <Button
+                size="lg"
+                variant="outline"
+                className="bg-white/10 text-white border-slate-500"
+                onClick={() => setShowHelpCard(null)}
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+                Close
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </AppShell>
+  );
+}
