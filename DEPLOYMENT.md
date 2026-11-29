@@ -26,7 +26,7 @@ git push -u origin main
 2. Connect `samarthgule-wq/AI-POWERED-NAVIGATION-` on branch `main`.
 3. Render reads `render.yaml`, provisions `naviguide-db` (PostgreSQL) and `naviguide-api`:
    - **Root Directory**: `server`
-   - **Build Command**: `npm install && npx prisma generate && npx prisma db push && npm run build`
+   - **Build Command**: `npm install --include=dev && npx prisma generate && npx prisma db push && npm run build`
    - **Start Command**: `npm start`
    - **Health Check Path**: `/api/health`
 4. Set `CLIENT_ORIGIN` in Render after deploying Vercel (e.g., `https://your-app.vercel.app`). You can pass comma-separated origins if using a custom domain + Vercel URL.

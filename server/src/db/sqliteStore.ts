@@ -277,17 +277,27 @@ export class SqliteStore {
       .prepare('SELECT id FROM users WHERE email = ?')
       .get('alex@naviguide.ai') as { id: string } | undefined;
 
-    let demoUserId = demoUser?.id;
-    if (!demoUserId) {
+    let demoUserId: string;
+    if (demoUser?.id) {
+      demoUserId = demoUser.id;
+    } else {
       const now = new Date().toISOString();
-      demoUserId = crypto.randomUUID();
+      const createdDemoUserId = crypto.randomUUID();
+      demoUserId = createdDemoUserId;
       this.db
         .prepare(
           `INSERT INTO users (id, email, password_hash, full_name, role, onboarded, created_at, updated_at)
            VALUES (?, ?, ?, ?, 'USER', 1, ?, ?)`
         )
-        .run(demoUserId, 'alex@naviguide.ai', hashPassword('DemoPass123!'), 'Alex Rivera', now, now);
-      this.insertDefaultPreferences(demoUserId, ['WHEELCHAIR'], now);
+        .run(
+          createdDemoUserId,
+          'alex@naviguide.ai',
+          hashPassword('DemoPass123!'),
+          'Alex Rivera',
+          now,
+          now
+        );
+      this.insertDefaultPreferences(createdDemoUserId, ['WHEELCHAIR'], now);
     }
 
     const demoAccounts: Array<{
