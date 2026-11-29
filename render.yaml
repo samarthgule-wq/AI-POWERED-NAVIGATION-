@@ -4,16 +4,16 @@ services:
     runtime: node
     plan: free
     rootDir: server
-    autoDeploy: true
     branch: main
-    buildCommand: npm install --include=dev && npx prisma generate && npx prisma db push && npm run build
-    startCommand: npm start
+    autoDeployTrigger: commit
+    buildCommand: "npm install --include=dev && npx prisma generate && npx prisma db push && npm run build"
+    startCommand: "npm start"
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
       - key: PORT
-        value: 10000
+        value: "10000"
       - key: DB_DRIVER
         value: postgres
       - key: DATABASE_URL
@@ -23,7 +23,7 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: CLIENT_ORIGIN
-        sync: false # Set to your Vercel URL, e.g. https://naviguide-ai.vercel.app
+        sync: false # Set to your Vercel frontend URL, e.g. https://your-app.vercel.app
       - key: OSRM_BASE_URL
         value: https://router.project-osrm.org
       - key: NOMINATIM_BASE_URL
