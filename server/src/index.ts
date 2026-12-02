@@ -19,7 +19,12 @@ import feedbackRoutes from './routes/feedback.js';
 
 function isOriginAllowed(origin: string | undefined): boolean {
   if (!origin) return true;
-  const normalized = origin.trim().replace(/\/+$/, '');
+  let normalized = origin.trim().replace(/\/+$/, '').toLowerCase();
+  try {
+    normalized = new URL(normalized).origin.toLowerCase();
+  } catch {
+    // keep normalized fallback string
+  }
   if (env.clientOrigins.includes(normalized)) return true;
   if (!env.isProduction) {
     if (
@@ -32,10 +37,30 @@ function isOriginAllowed(origin: string | undefined): boolean {
   return false;
 }
 
+const corsOptions: cors.CorsOptions = {
+  origin: (origin, cb) => {
+    if (isOriginAllowed(origin)) {
+      cb(null, true);
+    } else {
+      cb(null, false);
+    }
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  optionsSuccessStatus: 204,
+};
+
 export function createApp() {
   const app = express();
 
   app.set('trust proxy', 1);
+
+  if (env.isProduction && !env.hasExplicitClientOrigin) {
+    console.warn(
+      '[NaviGuide AI API] WARNING: CLIENT_ORIGIN / FRONTEND_URL is not set in production. Browser CORS requests from your frontend will be blocked until CLIENT_ORIGIN is configured.'
+    );
+  }
 
   // Initialize database on startup
   const db = getDb();
@@ -46,18 +71,8 @@ export function createApp() {
   }
 
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
-  app.use(
-    cors({
-      origin: (origin, cb) => {
-        if (isOriginAllowed(origin)) {
-          cb(null, true);
-        } else {
-          cb(null, false);
-        }
-      },
-      credentials: true,
-    })
-  );
+  app.use(cors(corsOptions));
+  app.options('*', cors(corsOptions));
   app.use(express.json({ limit: '4mb' }));
   app.use(sanitizeBody);
 

@@ -7,8 +7,10 @@ import {
   Badge,
   Button,
   Card,
+  EmptyState,
   FieldLabel,
   Input,
+  Skeleton,
 } from '../components/ui/Primitives';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
@@ -61,13 +63,13 @@ export function HistoryPage() {
         title="Navigation History"
         subtitle="Track completed accessible trips and manage saved destinations."
       >
-        <Card className="max-w-lg mx-auto text-center space-y-4 py-10">
-          <h2 className="text-lg font-bold">Sign in to view your synced trip history</h2>
-          <p className="text-sm text-[var(--text-secondary)]">
-            Your saved destinations and completed accessible routes are linked to your account.
-          </p>
-          <Button onClick={() => navigate('/auth')}>Sign In</Button>
-        </Card>
+        <EmptyState
+          className="max-w-lg mx-auto"
+          icon={<Clock className="h-6 w-6" />}
+          title="Sign in to view your synced trip history"
+          description="Your saved destinations and completed accessible routes are linked to your account."
+          action={<Button onClick={() => navigate('/auth')}>Sign In</Button>}
+        />
       </AppShell>
     );
   }
@@ -78,15 +80,26 @@ export function HistoryPage() {
       subtitle="Review past accessible trips and quickly launch routes to saved destinations."
     >
       <div className="grid lg:grid-cols-2 gap-6">
-        <Card className="space-y-4">
-          <h2 className="text-lg font-bold flex items-center gap-2">
-            <Clock className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
-            Recent Trips
-          </h2>
-          {(historyQuery.data?.history.length ?? 0) === 0 ? (
-            <p className="text-sm text-[var(--text-secondary)]">
-              No completed live navigation trips recorded yet.
-            </p>
+        <Card variant="elevated" className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-bold flex items-center gap-2 tracking-tight">
+              <Clock className="h-5 w-5 text-[#3867FF]" aria-hidden="true" />
+              Recent Trips
+            </h2>
+            <Badge tone="blue">{historyQuery.data?.history.length ?? 0} trips</Badge>
+          </div>
+          {historyQuery.isLoading ? (
+            <div className="space-y-2.5">
+              <Skeleton className="h-20" />
+              <Skeleton className="h-20" />
+            </div>
+          ) : (historyQuery.data?.history.length ?? 0) === 0 ? (
+            <EmptyState
+              className="py-8 px-4"
+              icon={<Clock className="h-5 w-5" />}
+              title="No completed trips yet"
+              description="Complete a route in Live Navigation to record your trip metrics here."
+            />
           ) : (
             <div className="space-y-3">
               {historyQuery.data!.history.map((item) => (
@@ -100,7 +113,7 @@ export function HistoryPage() {
                         {new Date(item.createdAt).toLocaleString()} &bull; {item.mode.replace(/_/g, ' ')}
                       </p>
                     </div>
-                    <Badge tone="green">Score {item.accessibilityScore}/100</Badge>
+                    <Badge tone="teal">Score {item.accessibilityScore}/100</Badge>
                   </div>
                   <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
                     <span>
@@ -125,11 +138,14 @@ export function HistoryPage() {
           )}
         </Card>
 
-        <Card className="space-y-4">
-          <h2 className="text-lg font-bold flex items-center gap-2">
-            <Bookmark className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
-            Saved Destinations
-          </h2>
+        <Card variant="elevated" className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-bold flex items-center gap-2 tracking-tight">
+              <Bookmark className="h-5 w-5 text-[#8057F5]" aria-hidden="true" />
+              Saved Destinations
+            </h2>
+            <Badge tone="purple">{destinationsQuery.data?.destinations.length ?? 0} saved</Badge>
+          </div>
 
           <form onSubmit={handleSaveDestination} className="elevated-card rounded-xl p-3.5 space-y-3">
             <div className="grid sm:grid-cols-2 gap-2">

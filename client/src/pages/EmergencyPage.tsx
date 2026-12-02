@@ -21,9 +21,11 @@ import {
   Badge,
   Button,
   Card,
+  EmptyState,
   FieldLabel,
   Input,
   Select,
+  Textarea,
   ToggleSwitch,
 } from '../components/ui/Primitives';
 import { useAuth } from '../contexts/AuthContext';
@@ -246,31 +248,42 @@ export function EmergencyPage() {
         {/* Honest Emergency Disclaimer */}
         <div
           role="note"
-          className="rounded-2xl border border-red-500/40 bg-red-500/10 p-4 flex items-start gap-3 text-sm"
+          className="rounded-2xl border border-red-500/35 bg-red-500/8 p-4 flex items-start gap-3 text-sm"
         >
-          <ShieldAlert className="h-5 w-5 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
-          <div>
+          <div className="h-9 w-9 shrink-0 rounded-xl bg-red-500/15 text-red-600 dark:text-red-400 flex items-center justify-center">
+            <ShieldAlert className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div className="text-xs sm:text-sm leading-relaxed">
             <strong>Important Safety Notice:</strong> NAVIGUIDE AI logs alerts for your trusted contacts and prepares native Call/SMS links, but it does <strong>not</strong> automatically dispatch 911 or municipal emergency services. If you are in immediate danger, place a direct call or text to local emergency responders.
           </div>
         </div>
 
         <div className="grid lg:grid-cols-12 gap-6">
           {/* SOS Control Panel */}
-          <Card className="lg:col-span-7 space-y-5 border-2 border-red-500/30">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-xl font-extrabold flex items-center gap-2 text-red-600 dark:text-red-400">
-                <AlertOctagon className="h-6 w-6" aria-hidden="true" />
-                SOS Emergency Trigger
-              </h2>
-              <Badge tone="blue">{resolvedExperience} ADAPTED</Badge>
+          <Card variant="elevated" className="lg:col-span-7 space-y-5 border-2 border-red-500/35">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
+              <div className="flex items-center gap-2.5">
+                <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-red-500 to-rose-600 text-white flex items-center justify-center shadow-sm">
+                  <AlertOctagon className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-extrabold tracking-tight text-red-600 dark:text-red-400">
+                    SOS Emergency Trigger
+                  </h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    4-second safety countdown prevents accidental triggers
+                  </p>
+                </div>
+              </div>
+              <Badge tone="purple">{resolvedExperience} ADAPTED</Badge>
             </div>
 
             {countdown !== null ? (
               <div
                 role="alert"
-                className="rounded-2xl bg-red-600 text-white p-6 text-center space-y-4"
+                className="rounded-2xl bg-gradient-to-br from-red-600 to-rose-700 text-white p-6 text-center space-y-4 shadow-xl"
               >
-                <p className="text-2xl font-extrabold">
+                <p className="text-3xl font-extrabold tracking-tight">
                   Sending SOS Alert in {countdown}...
                 </p>
                 <p className="text-sm text-red-100">
@@ -279,7 +292,7 @@ export function EmergencyPage() {
                 <Button
                   size="lg"
                   variant="outline"
-                  className="bg-white text-red-700 border-white font-extrabold"
+                  className="bg-white text-red-700 border-white font-extrabold hover:bg-red-50"
                   onClick={handleCancelEmergency}
                 >
                   <XCircle className="h-5 w-5" aria-hidden="true" />
@@ -291,8 +304,9 @@ export function EmergencyPage() {
                 <button
                   type="button"
                   onClick={() => setCountdown(4)}
-                  className="min-h-[96px] rounded-2xl bg-red-600 hover:bg-red-700 text-white p-5 font-extrabold text-xl flex items-center justify-center gap-3 shadow-lg cursor-pointer focus:ring-4 focus:ring-red-300"
+                  className="relative min-h-[104px] rounded-2xl bg-gradient-to-br from-red-600 to-rose-600 hover:brightness-105 text-white p-5 font-extrabold text-xl flex items-center justify-center gap-3 shadow-lg shadow-red-600/25 cursor-pointer transition-all focus:ring-4 focus:ring-red-300"
                 >
+                  <span className="h-3 w-3 rounded-full bg-white animate-pulse-beacon" aria-hidden="true" />
                   <ShieldAlert className="h-8 w-8" aria-hidden="true" />
                   TRIGGER SOS (4s)
                 </button>
@@ -301,9 +315,9 @@ export function EmergencyPage() {
                   <button
                     type="button"
                     onClick={handleVoiceSos}
-                    className="min-h-[96px] rounded-2xl bg-[#0A1628] text-white p-5 font-bold text-lg flex items-center justify-center gap-3 cursor-pointer"
+                    className="min-h-[104px] rounded-2xl hero-mesh-bg text-white p-5 font-bold text-lg flex items-center justify-center gap-3 cursor-pointer shadow-lg hover:brightness-110 transition-all"
                   >
-                    <Mic className="h-7 w-7 text-blue-300" aria-hidden="true" />
+                    <Mic className="h-7 w-7 text-[#25C9E8]" aria-hidden="true" />
                     {voiceListening ? 'Speak Emergency...' : 'Voice-Activated SOS'}
                   </button>
                 )}
@@ -312,7 +326,7 @@ export function EmergencyPage() {
                     <button
                       type="button"
                       onClick={() => speakText(message, { interrupt: true })}
-                      className="min-h-[96px] rounded-2xl bg-[#2563EB] text-white p-5 font-bold text-lg flex items-center justify-center gap-3 cursor-pointer"
+                      className="min-h-[104px] rounded-2xl brand-gradient-bg text-white p-5 font-bold text-lg flex items-center justify-center gap-3 cursor-pointer shadow-lg hover:brightness-110 transition-all"
                     >
                       <Volume2 className="h-7 w-7" aria-hidden="true" />
                       Speak SOS Aloud
@@ -320,9 +334,9 @@ export function EmergencyPage() {
                     <button
                       type="button"
                       onClick={() => setShowEmergencyCard(true)}
-                      className="min-h-[96px] rounded-2xl bg-[#0F213E] text-white p-5 font-bold text-lg flex items-center justify-center gap-3 cursor-pointer sm:col-span-2"
+                      className="min-h-[92px] rounded-2xl hero-mesh-bg text-white p-5 font-bold text-lg flex items-center justify-center gap-3 cursor-pointer sm:col-span-2 shadow-lg hover:brightness-110 transition-all"
                     >
-                      <Maximize2 className="h-7 w-7 text-emerald-300" aria-hidden="true" />
+                      <Maximize2 className="h-7 w-7 text-[#12BFA5]" aria-hidden="true" />
                       Show Fullscreen Emergency Card to Helper
                     </button>
                   </>
@@ -330,9 +344,9 @@ export function EmergencyPage() {
                 {!isBlind && !isNonSpeaking && (
                   <a
                     href={`sms:?body=${smsBody}`}
-                    className="min-h-[96px] rounded-2xl bg-[#0A1628] text-white p-5 font-bold text-lg flex items-center justify-center gap-3"
+                    className="min-h-[104px] rounded-2xl hero-mesh-bg text-white p-5 font-bold text-lg flex items-center justify-center gap-3 shadow-lg hover:brightness-110 transition-all"
                   >
-                    <Send className="h-6 w-6" aria-hidden="true" />
+                    <Send className="h-6 w-6 text-[#25C9E8]" aria-hidden="true" />
                     Open Text SMS App
                   </a>
                 )}
@@ -342,10 +356,10 @@ export function EmergencyPage() {
             {statusNotice && (
               <div
                 role="status"
-                className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 flex flex-wrap items-center justify-between gap-3"
+                className="rounded-xl border border-[#12BFA5]/40 bg-[#12BFA5]/10 p-4 flex flex-wrap items-center justify-between gap-3"
               >
                 <div className="flex items-start gap-2.5 text-sm font-medium">
-                  <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+                  <CheckCircle2 className="h-5 w-5 text-[#12BFA5] shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{statusNotice}</span>
                 </div>
                 {activeEventId && (
@@ -361,7 +375,7 @@ export function EmergencyPage() {
             )}
 
             {/* Consent-Based Location Sharing */}
-            <div className="rounded-2xl border border-[var(--border-subtle)] p-4 space-y-2">
+            <div className="elevated-card rounded-2xl p-4 space-y-2">
               <ToggleSwitch
                 id="em-loc-consent"
                 checked={consentShareLocation}
@@ -370,7 +384,7 @@ export function EmergencyPage() {
                 description="Location is only read and attached when you explicitly turn this on."
               />
               {consentShareLocation && geoStatus.state === 'GRANTED' && (
-                <p className="text-xs font-mono text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                <p className="text-xs font-mono text-[#12BFA5] flex items-center gap-1.5 font-semibold">
                   <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
                   Ready to share: {geoStatus.coords.lat.toFixed(5)},{' '}
                   {geoStatus.coords.lng.toFixed(5)}
@@ -381,12 +395,11 @@ export function EmergencyPage() {
             {/* Emergency Message Templates */}
             <div className="space-y-2.5">
               <FieldLabel htmlFor="em-message">Emergency Message</FieldLabel>
-              <textarea
+              <Textarea
                 id="em-message"
                 rows={3}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-sm"
               />
               <div className="flex flex-wrap gap-1.5">
                 {EMERGENCY_TEMPLATES.map((tpl) => (
@@ -394,7 +407,7 @@ export function EmergencyPage() {
                     key={tpl}
                     type="button"
                     onClick={() => setMessage(tpl)}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-medium hover:border-[#2563EB] cursor-pointer text-left"
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium hover:border-[#3867FF] hover:text-[#3867FF] transition-colors cursor-pointer text-left"
                   >
                     {tpl}
                   </button>
@@ -403,7 +416,7 @@ export function EmergencyPage() {
             </div>
 
             {/* Direct Device Action Handoffs */}
-            <div className="flex flex-wrap gap-2.5 pt-2 border-t border-[var(--border-subtle)]">
+            <div className="flex flex-wrap gap-2.5 pt-3 border-t border-[var(--border-subtle)]">
               <a href="tel:911">
                 <Button variant="danger" size="md">
                   <PhoneCall className="h-4 w-4" aria-hidden="true" />
@@ -420,15 +433,21 @@ export function EmergencyPage() {
 
           {/* Trusted Contacts & Alert History */}
           <div className="lg:col-span-5 space-y-5">
-            <Card className="space-y-4">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <UserPlus className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
-                Trusted Contacts
-              </h2>
+            <Card variant="elevated" className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-bold flex items-center gap-2 tracking-tight">
+                  <UserPlus className="h-5 w-5 text-[#3867FF]" aria-hidden="true" />
+                  Trusted Contacts
+                </h2>
+                {user && <Badge tone="teal">{contactsQuery.data?.length ?? 0} saved</Badge>}
+              </div>
               {!user ? (
-                <p className="text-sm text-[var(--text-secondary)]">
-                  Sign in to save trusted emergency contacts and permission settings.
-                </p>
+                <EmptyState
+                  className="py-6 px-4"
+                  icon={<UserPlus className="h-5 w-5" />}
+                  title="Sign in to manage contacts"
+                  description="Save trusted emergency contacts and consent preferences to your account."
+                />
               ) : (
                 <>
                   <form
@@ -496,14 +515,14 @@ export function EmergencyPage() {
                           type="button"
                           aria-label={`Remove ${c.contactName}`}
                           onClick={() => deleteContactMutation.mutate(c.id)}
-                          className="text-red-500 hover:text-red-700 p-1.5 cursor-pointer"
+                          className="text-red-500 hover:text-red-700 p-1.5 rounded-lg hover:bg-red-500/10 transition-colors cursor-pointer"
                         >
                           <Trash2 className="h-4 w-4" aria-hidden="true" />
                         </button>
                       </div>
                     ))}
                     {(contactsQuery.data?.length ?? 0) === 0 && (
-                      <p className="text-xs text-[var(--text-secondary)]">
+                      <p className="text-xs text-[var(--text-secondary)] text-center py-2">
                         No trusted contacts saved yet.
                       </p>
                     )}
@@ -513,8 +532,8 @@ export function EmergencyPage() {
             </Card>
 
             {user && (
-              <Card className="space-y-3">
-                <h3 className="text-base font-bold">Recent Emergency Log</h3>
+              <Card variant="elevated" className="space-y-3">
+                <h3 className="text-base font-bold tracking-tight">Recent Emergency Log</h3>
                 <div className="space-y-2 max-h-56 overflow-y-auto">
                   {(eventsQuery.data ?? []).slice(0, 5).map((ev) => (
                     <div key={ev.id} className="elevated-card rounded-xl p-2.5 text-xs space-y-1">
@@ -536,7 +555,7 @@ export function EmergencyPage() {
                     </div>
                   ))}
                   {(eventsQuery.data?.length ?? 0) === 0 && (
-                    <p className="text-xs text-[var(--text-secondary)]">
+                    <p className="text-xs text-[var(--text-secondary)] text-center py-2">
                       No emergency requests logged.
                     </p>
                   )}

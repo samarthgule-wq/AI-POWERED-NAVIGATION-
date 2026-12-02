@@ -5,15 +5,25 @@ dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 dotenv.config({ path: path.resolve(process.cwd(), '..', '.env') });
 
 function normalizeOrigin(origin: string): string {
-  return origin.trim().replace(/\/+$/, '');
+  const trimmed = origin.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  try {
+    return new URL(trimmed).origin.toLowerCase();
+  } catch {
+    return trimmed.toLowerCase();
+  }
 }
 
-const rawClientOrigin = process.env.CLIENT_ORIGIN ?? 'http://localhost:5173';
-const clientOrigins = rawClientOrigin
+const rawOrigins = [process.env.CLIENT_ORIGIN, process.env.FRONTEND_URL]
+  .filter((v): v is string => Boolean(v && v.trim()))
+  .join(',');
+
+const configuredOrigins = (rawOrigins || 'http://localhost:5173')
   .split(',')
   .map(normalizeOrigin)
   .filter(Boolean);
 
+const clientOrigins = [...new Set(configuredOrigins)];
 const nodeEnv = process.env.NODE_ENV ?? 'development';
 
 export const env = {
@@ -27,6 +37,9 @@ export const env = {
       : 'naviguide-dev-secret-change-in-production-min-32-chars'),
   clientOrigin: clientOrigins[0] ?? 'http://localhost:5173',
   clientOrigins,
+  hasExplicitClientOrigin: Boolean(
+    process.env.CLIENT_ORIGIN?.trim() || process.env.FRONTEND_URL?.trim()
+  ),
   dbDriver: (process.env.DB_DRIVER ?? 'sqlite') as 'sqlite' | 'postgres',
   sqlitePath:
     process.env.SQLITE_PATH ?? path.resolve(process.cwd(), 'data', 'naviguide.db'),

@@ -2,7 +2,7 @@ import React from 'react';
 import { clsx } from 'clsx';
 
 interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary' | 'outline' | 'danger' | 'ghost';
+  variant?: 'primary' | 'secondary' | 'accent' | 'outline' | 'danger' | 'ghost';
   size?: 'sm' | 'md' | 'lg';
 }
 
@@ -15,27 +15,29 @@ export function Button({
 }: ButtonProps) {
   const variants = {
     primary:
-      'bg-[#2563EB] text-white hover:bg-[#1D4ED8] shadow-sm border border-transparent',
+      'bg-gradient-to-r from-[#3867FF] to-[#6B54F7] text-white hover:from-[#2952E3] hover:to-[#5B43EA] shadow-md shadow-[#3867FF]/25 border border-transparent',
     secondary:
-      'bg-[#0F213E] text-white hover:bg-[#173059] border border-transparent',
+      'bg-[#101B3D] text-white hover:bg-[#19295B] border border-slate-700/60 shadow-sm',
+    accent:
+      'bg-gradient-to-r from-[#12BFA5] to-[#25C9E8] text-[#071326] font-bold hover:brightness-105 shadow-md shadow-[#12BFA5]/20 border border-transparent',
     outline:
-      'surface-card hover:opacity-90 border border-[var(--border-subtle)]',
+      'surface-card hover:border-[#3867FF]/60 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)]',
     danger:
-      'bg-[#DC2626] text-white hover:bg-[#B91C1C] border border-transparent',
+      'bg-gradient-to-r from-[#DC2626] to-[#E11D48] text-white hover:brightness-110 shadow-md shadow-red-600/20 border border-transparent',
     ghost:
       'bg-transparent text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] border border-transparent',
   };
 
   const sizes = {
-    sm: 'min-h-[40px] px-3 py-1.5 text-sm',
-    md: 'min-h-[44px] px-4 py-2.5 text-sm font-medium',
-    lg: 'min-h-[52px] px-6 py-3.5 text-base font-semibold',
+    sm: 'min-h-[40px] px-3.5 py-1.5 text-sm font-semibold',
+    md: 'min-h-[44px] px-4.5 py-2.5 text-sm font-semibold',
+    lg: 'min-h-[52px] px-6 py-3.5 text-base font-bold',
   };
 
   return (
     <button
       className={clsx(
-        'inline-flex items-center justify-center gap-2 rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer',
+        'inline-flex items-center justify-center gap-2 rounded-xl transition-all duration-200 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 cursor-pointer',
         variants[variant],
         sizes[size],
         className
@@ -50,11 +52,23 @@ export function Button({
 export function Card({
   className,
   children,
+  variant = 'default',
   ...props
-}: React.HTMLAttributes<HTMLDivElement>) {
+}: React.HTMLAttributes<HTMLDivElement> & {
+  variant?: 'default' | 'glass' | 'elevated';
+}) {
+  const styles = {
+    default: 'surface-card',
+    glass: 'glass-surface shadow-sm',
+    elevated: 'elevated-card shadow-sm',
+  };
   return (
     <div
-      className={clsx('surface-card rounded-2xl p-5 shadow-sm', className)}
+      className={clsx(
+        'rounded-2xl p-5 transition-all duration-200',
+        styles[variant],
+        className
+      )}
       {...props}
     >
       {children}
@@ -67,21 +81,25 @@ export function Badge({
   className,
   children,
 }: {
-  tone?: 'blue' | 'green' | 'amber' | 'red' | 'slate';
+  tone?: 'blue' | 'purple' | 'cyan' | 'teal' | 'orange' | 'green' | 'amber' | 'red' | 'slate';
   className?: string;
   children: React.ReactNode;
 }) {
   const tones = {
-    blue: 'bg-blue-500/15 text-blue-600 dark:text-blue-300 border-blue-500/30',
-    green: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
-    amber: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
-    red: 'bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30',
-    slate: 'bg-slate-500/15 text-[var(--text-secondary)] border-[var(--border-subtle)]',
+    blue: 'bg-[#3867FF]/12 text-[#3867FF] dark:text-[#7FA2FF] border-[#3867FF]/30',
+    purple: 'bg-[#8057F5]/12 text-[#7044F0] dark:text-[#B99EFF] border-[#8057F5]/30',
+    cyan: 'bg-[#25C9E8]/14 text-[#0E7490] dark:text-[#67E8F9] border-[#25C9E8]/35',
+    teal: 'bg-[#12BFA5]/14 text-[#0F766E] dark:text-[#5EEAD4] border-[#12BFA5]/35',
+    orange: 'bg-[#FF9B54]/16 text-[#C2410C] dark:text-[#FDBA74] border-[#FF9B54]/40',
+    green: 'bg-emerald-500/14 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+    amber: 'bg-amber-500/16 text-amber-800 dark:text-amber-300 border-amber-500/35',
+    red: 'bg-red-500/14 text-red-700 dark:text-red-300 border-red-500/35',
+    slate: 'bg-slate-500/12 text-[var(--text-secondary)] border-[var(--border-subtle)]',
   };
   return (
     <span
       className={clsx(
-        'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold',
+        'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold tracking-tight',
         tones[tone],
         className
       )}
@@ -108,7 +126,7 @@ export function FieldLabel({
       >
         {children}
       </label>
-      {hint && <span className="text-xs text-[var(--text-secondary)]">{hint}</span>}
+      {hint && <span className="text-xs font-medium text-[var(--text-secondary)]">{hint}</span>}
     </div>
   );
 }
@@ -120,7 +138,7 @@ export function Input({
   return (
     <input
       className={clsx(
-        'min-h-[44px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]',
+        'min-h-[46px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/80 transition-all duration-150 focus:border-[#3867FF] focus:ring-3 focus:ring-[#3867FF]/15 focus:outline-none',
         className
       )}
       {...props}
@@ -136,7 +154,7 @@ export function Select({
   return (
     <select
       className={clsx(
-        'min-h-[44px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm text-[var(--text-primary)]',
+        'min-h-[46px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] transition-all duration-150 focus:border-[#3867FF] focus:ring-3 focus:ring-[#3867FF]/15 focus:outline-none',
         className
       )}
       {...props}
@@ -153,7 +171,7 @@ export function Textarea({
   return (
     <textarea
       className={clsx(
-        'w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]',
+        'w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/80 transition-all duration-150 focus:border-[#3867FF] focus:ring-3 focus:ring-[#3867FF]/15 focus:outline-none',
         className
       )}
       {...props}
@@ -175,7 +193,7 @@ export function ToggleSwitch({
   description?: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 py-2">
+    <div className="flex items-center justify-between gap-4 py-2.5">
       <div>
         <label
           htmlFor={id}
@@ -194,18 +212,67 @@ export function ToggleSwitch({
         aria-checked={checked}
         onClick={() => onChange(!checked)}
         className={clsx(
-          'relative inline-flex h-8 w-14 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors',
-          checked ? 'bg-[#2563EB]' : 'bg-slate-400/50'
+          'relative inline-flex h-8 w-14 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors duration-200',
+          checked
+            ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5]'
+            : 'bg-slate-400/50 dark:bg-slate-600'
         )}
       >
         <span className="sr-only">{label}</span>
         <span
           className={clsx(
-            'pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow transition-transform',
+            'pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md transition-transform duration-200',
             checked ? 'translate-x-6' : 'translate-x-0.5'
           )}
         />
       </button>
+    </div>
+  );
+}
+
+export function Skeleton({ className }: { className?: string }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={clsx('skeleton-shimmer rounded-xl', className)}
+    />
+  );
+}
+
+export function EmptyState({
+  icon,
+  title,
+  description,
+  action,
+  className,
+}: {
+  icon: React.ComponentType<{ className?: string }> | React.ReactElement;
+  title: string;
+  description: string;
+  action?: React.ReactNode;
+  className?: string;
+}) {
+  const renderedIcon = React.isValidElement(icon)
+    ? icon
+    : React.createElement(icon, { className: 'h-6 w-6' });
+  return (
+    <div
+      className={clsx(
+        'rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-elevated)]/55 p-8 text-center flex flex-col items-center gap-3',
+        className
+      )}
+    >
+      <div
+        aria-hidden="true"
+        className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#3867FF]/15 to-[#8057F5]/15 text-[#3867FF]"
+      >
+        {renderedIcon}
+      </div>
+      <div className="space-y-1 max-w-md">
+        <h3 className="text-base font-bold">{title}</h3>
+        <p className="text-xs sm:text-sm text-[var(--text-secondary)]">{description}</p>
+      </div>
+      {action && <div className="pt-1">{action}</div>}
     </div>
   );
 }

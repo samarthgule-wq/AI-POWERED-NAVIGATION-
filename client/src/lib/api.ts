@@ -53,15 +53,37 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers,
+    });
+  } catch {
+    throw new Error(
+      `Unable to connect to the server (${API_BASE}). Please check your internet connection, wait a moment if the backend is waking up, or verify CORS settings.`
+    );
+  }
 
   const text = await res.text();
-  const data = text ? JSON.parse(text) : {};
+  let data: Record<string, unknown> = {};
+  if (text) {
+    try {
+      data = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      if (!res.ok) {
+        throw new Error(`Server returned status ${res.status}. Please try again shortly.`);
+      }
+      throw new Error('Received an unexpected non-JSON response from the server.');
+    }
+  }
+
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const errorMsg =
+      typeof data.error === 'string' && data.error
+        ? data.error
+        : `Request failed (${res.status})`;
+    throw new Error(errorMsg);
   }
   return data as T;
 }

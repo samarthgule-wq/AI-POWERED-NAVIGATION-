@@ -5,22 +5,22 @@ import {
   Bell,
   BookOpen,
   Camera,
-  Compass,
   Contrast,
   Download,
   History,
   LayoutDashboard,
   LogOut,
   MapPin,
+  Menu,
   MessageSquare,
   MessageSquareWarning,
+  Moon,
   Navigation,
   Route,
   Settings,
   ShieldAlert,
   ShieldCheck,
   Sun,
-  Moon,
   Type,
   Volume2,
   Wifi,
@@ -36,6 +36,7 @@ import {
 } from '../../contexts/AccessibilityContext';
 import { useNetwork } from '../../contexts/NetworkContext';
 import { speakText } from '../../lib/speech';
+import { NaviGuideLogo } from '../brand/NaviGuideLogo';
 import { Badge, Button } from '../ui/Primitives';
 
 interface NavItem {
@@ -93,7 +94,12 @@ export function AppShell({
 
   const [showAlertsPanel, setShowAlertsPanel] = useState(false);
   const [showGlobalCommCard, setShowGlobalCommCard] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalCommText, setGlobalCommText] = useState(QUICK_COMM_GLOBAL[0]);
+
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [location.pathname]);
 
   useEffect(() => {
     if (config.isBlind && config.spokenAlerts === 'enabled') {
@@ -101,9 +107,7 @@ export function AppShell({
     }
   }, [location.pathname, title, subtitle, config.isBlind, config.spokenAlerts, announce]);
 
-  async function toggleQuickPreference(
-    patch: Partial<typeof preferences>
-  ) {
+  async function toggleQuickPreference(patch: Partial<typeof preferences>) {
     setPreferencesLocal(patch);
     if (user) {
       try {
@@ -145,63 +149,68 @@ export function AppShell({
     resolvedExperience === 'BLIND'
       ? 'blue'
       : resolvedExperience === 'DEAF'
-        ? 'amber'
+        ? 'orange'
         : resolvedExperience === 'NON_SPEAKING'
-          ? 'green'
-          : 'slate';
+          ? 'teal'
+          : resolvedExperience === 'COMBINED'
+            ? 'purple'
+            : 'slate';
+
+  const renderNavLinks = () => (
+    <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1" aria-label="Sidebar Links">
+      {orderedItems.map((item) => {
+        const Icon = item.icon;
+        return (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            className={({ isActive }) =>
+              clsx(
+                'flex items-center gap-3 rounded-xl px-4 text-sm font-semibold transition-all duration-150',
+                config.isBlind ? 'py-3.5 min-h-[50px] text-base' : 'py-2.5 min-h-[44px]',
+                isActive
+                  ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white shadow-md shadow-[#3867FF]/25'
+                  : 'text-slate-200 hover:bg-white/10 hover:text-white'
+              )
+            }
+          >
+            <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+            <span>{item.label}</span>
+          </NavLink>
+        );
+      })}
+    </nav>
+  );
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-[var(--bg-page)] text-[var(--text-primary)]">
+    <div className="min-h-screen flex flex-col lg:flex-row bg-[var(--bg-page)] text-[var(--text-primary)] page-mesh-tint">
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
 
       {/* Desktop Sidebar */}
       <aside
-        className="hidden lg:flex lg:w-72 lg:flex-col lg:fixed lg:inset-y-0 bg-[#0A1628] text-white border-r border-slate-800"
+        className="hidden lg:flex lg:w-72 lg:flex-col lg:fixed lg:inset-y-0 bg-[#101B3D] text-white border-r border-white/10 shadow-xl"
         aria-label="Primary Navigation"
       >
-        <div className="flex items-center gap-3 px-6 py-5 border-b border-slate-800">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#2563EB] text-white shadow">
-            <Compass className="h-6 w-6" aria-hidden="true" />
-          </div>
-          <div>
-            <Link to="/" className="text-lg font-bold tracking-tight text-white">
-              NAVIGUIDE AI
-            </Link>
-            <p className="text-xs text-slate-300">{config.interfaceMode} mode</p>
-          </div>
+        <div className="px-5 py-5 border-b border-white/10">
+          <Link to="/" className="inline-block">
+            <NaviGuideLogo
+              size="sm"
+              showWordmark
+              wordmarkTone="light"
+              subtitle={`${config.interfaceMode} mode`}
+            />
+          </Link>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          {orderedItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={({ isActive }) =>
-                  clsx(
-                    'flex items-center gap-3 rounded-xl px-4 text-sm font-medium transition-colors',
-                    config.isBlind ? 'py-3.5 min-h-[50px] text-base font-semibold' : 'py-3 min-h-[44px]',
-                    isActive
-                      ? 'bg-[#2563EB] text-white shadow-sm'
-                      : 'text-slate-200 hover:bg-[#0F213E] hover:text-white'
-                  )
-                }
-              >
-                <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
-                <span>{item.label}</span>
-              </NavLink>
-            );
-          })}
-        </nav>
+        {renderNavLinks()}
 
-        <div className="p-4 border-t border-slate-800 space-y-3">
+        <div className="p-4 border-t border-white/10 space-y-3 bg-[#0C1531]/80">
           {user ? (
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-white">{user.fullName}</p>
+                <p className="truncate text-sm font-bold text-white">{user.fullName}</p>
                 <p className="truncate text-xs text-slate-300">{user.email}</p>
               </div>
               <button
@@ -211,7 +220,8 @@ export function AppShell({
                   navigate('/');
                 }}
                 aria-label="Sign out"
-                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-300 hover:bg-[#0F213E] hover:text-white cursor-pointer"
+                title="Sign out"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
               >
                 <LogOut className="h-5 w-5" />
               </button>
@@ -228,22 +238,84 @@ export function AppShell({
         </div>
       </aside>
 
+      {/* Mobile Slide-Out Drawer */}
+      {mobileMenuOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobile Navigation Drawer"
+        >
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative w-72 max-w-[85vw] bg-[#101B3D] text-white flex flex-col h-full shadow-2xl">
+            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
+              <NaviGuideLogo size="sm" showWordmark wordmarkTone="light" />
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close navigation menu"
+                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-slate-300 hover:bg-white/10 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {renderNavLinks()}
+            <div className="p-4 border-t border-white/10">
+              {user ? (
+                <Button
+                  variant="outline"
+                  className="w-full !bg-white/10 !text-white !border-white/20"
+                  onClick={() => {
+                    logout();
+                    navigate('/');
+                  }}
+                >
+                  <LogOut className="h-4 w-4" aria-hidden="true" />
+                  Sign Out ({user.fullName.split(' ')[0]})
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  className="w-full"
+                  onClick={() => navigate('/auth', { state: { from: location.pathname } })}
+                >
+                  Sign In / Register
+                </Button>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
       {/* Main Content Area */}
-      <div className="flex-1 lg:pl-72 flex flex-col pb-24 lg:pb-8">
-        <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur px-4 sm:px-6 py-3.5">
+      <div className="flex-1 lg:pl-72 flex flex-col min-w-0 pb-24 lg:pb-10">
+        <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] glass-surface px-4 sm:px-6 py-3.5">
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label="Open navigation menu"
+                className="lg:hidden min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] surface-card cursor-pointer"
+              >
+                <Menu className="h-5 w-5" aria-hidden="true" />
+              </button>
               <Link
                 to="/"
-                className="lg:hidden inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#2563EB] text-white"
+                className="lg:hidden shrink-0"
                 aria-label="NAVIGUIDE AI Home"
               >
-                <Compass className="h-5 w-5" />
+                <NaviGuideLogo size="xs" animated={false} />
               </Link>
-              <div>
-                <h1 className="text-lg sm:text-xl font-bold leading-tight">{title}</h1>
+              <div className="min-w-0">
+                <h1 className="text-lg sm:text-xl font-extrabold leading-tight truncate">
+                  {title}
+                </h1>
                 {subtitle && (
-                  <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                  <p className="text-xs sm:text-sm text-[var(--text-secondary)] truncate">
                     {subtitle}
                   </p>
                 )}
@@ -256,19 +328,19 @@ export function AppShell({
                   {resolvedExperience.replace(/_/g, ' ')} MODE
                 </Badge>
               </Link>
-              <Badge tone={isOnline ? 'green' : 'amber'}>
+              <Badge tone={isOnline ? 'teal' : 'amber'}>
                 {isOnline ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
-                {isOnline ? 'Online' : 'Offline Mode'}
+                <span className="hidden sm:inline">{isOnline ? 'Online' : 'Offline Mode'}</span>
               </Badge>
 
               {pendingReportsCount > 0 && (
-                <Badge tone="amber">{pendingReportsCount} queued report(s)</Badge>
+                <Badge tone="amber">{pendingReportsCount} queued</Badge>
               )}
 
               {canInstallPwa && (
                 <Button size="sm" variant="outline" onClick={promptInstallPwa}>
                   <Download className="h-4 w-4" />
-                  Install App
+                  <span className="hidden sm:inline">Install App</span>
                 </Button>
               )}
 
@@ -292,7 +364,7 @@ export function AppShell({
               {config.isNonSpeaking && (
                 <Button
                   size="sm"
-                  variant="primary"
+                  variant="accent"
                   aria-label="Open quick communication card"
                   onClick={() => setShowGlobalCommCard(true)}
                 >
@@ -308,10 +380,10 @@ export function AppShell({
                 aria-expanded={showAlertsPanel}
                 title="Alert History"
                 className={clsx(
-                  'min-h-[44px] px-3 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] cursor-pointer text-xs font-bold',
+                  'min-h-[42px] px-3 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] cursor-pointer text-xs font-bold transition-colors',
                   activeVisualAlert
-                    ? 'bg-amber-500 text-slate-950 border-amber-600'
-                    : 'surface-card'
+                    ? 'bg-[#FF9B54] text-slate-950 border-amber-600'
+                    : 'surface-card hover:border-[#3867FF]/50'
                 )}
               >
                 <Bell className="h-4 w-4" aria-hidden="true" />
@@ -327,10 +399,10 @@ export function AppShell({
                 aria-label="Toggle high contrast mode"
                 title="High Contrast"
                 className={clsx(
-                  'min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] cursor-pointer',
+                  'min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] cursor-pointer transition-colors',
                   preferences.highContrast
-                    ? 'bg-[#2563EB] text-white'
-                    : 'surface-card'
+                    ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white'
+                    : 'surface-card hover:border-[#3867FF]/50'
                 )}
               >
                 <Contrast className="h-4 w-4" />
@@ -349,8 +421,10 @@ export function AppShell({
                 aria-label="Toggle large text mode"
                 title="Large Text"
                 className={clsx(
-                  'min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] cursor-pointer',
-                  preferences.largeText ? 'bg-[#2563EB] text-white' : 'surface-card'
+                  'min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] cursor-pointer transition-colors',
+                  preferences.largeText
+                    ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white'
+                    : 'surface-card hover:border-[#3867FF]/50'
                 )}
               >
                 <Type className="h-4 w-4" />
@@ -365,12 +439,12 @@ export function AppShell({
                 }
                 aria-label="Toggle dark or light theme"
                 title="Theme"
-                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] surface-card cursor-pointer"
+                className="min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] surface-card hover:border-[#3867FF]/50 cursor-pointer transition-colors"
               >
                 {preferences.theme === 'dark' ? (
-                  <Sun className="h-4 w-4" />
+                  <Sun className="h-4 w-4 text-[#FF9B54]" />
                 ) : (
-                  <Moon className="h-4 w-4" />
+                  <Moon className="h-4 w-4 text-[#3867FF]" />
                 )}
               </button>
             </div>
@@ -379,18 +453,18 @@ export function AppShell({
 
         {/* Global Centralized Dynamic Notification Banner */}
         {activeVisualAlert && (config.visualAlerts !== 'disabled' || config.isBlind) && (
-          <div className="px-4 sm:px-6 pt-4 max-w-7xl w-full mx-auto">
+          <div className="px-4 sm:px-6 pt-4 max-w-7xl w-full mx-auto page-enter">
             <div
               role="alert"
               aria-live={activeVisualAlert.priority === 'CRITICAL' ? 'assertive' : 'polite'}
               className={clsx(
-                'rounded-2xl border-2 p-4 flex flex-wrap items-center justify-between gap-3 shadow-md',
+                'rounded-2xl border-2 p-4 flex flex-wrap items-center justify-between gap-3 shadow-lg',
                 config.isDeaf && preferences.alertSettings?.flashBanner !== false && 'alert-flash-ring',
                 activeVisualAlert.priority === 'CRITICAL' || activeVisualAlert.severity === 'HIGH'
-                  ? 'border-red-600 bg-red-600 text-white'
+                  ? 'border-red-500 bg-gradient-to-r from-red-600 to-rose-600 text-white'
                   : activeVisualAlert.severity === 'MEDIUM'
-                    ? 'border-amber-500 bg-amber-500 text-slate-950'
-                    : 'border-blue-600 bg-blue-600 text-white'
+                    ? 'border-[#FF9B54] bg-gradient-to-r from-amber-500 to-[#FF9B54] text-slate-950'
+                    : 'border-[#3867FF] bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white'
               )}
             >
               <div className="flex items-start gap-3">
@@ -411,7 +485,7 @@ export function AppShell({
               <Button
                 size="sm"
                 variant="outline"
-                className="bg-white text-slate-900 border-white font-bold"
+                className="!bg-white !text-slate-900 !border-white font-bold"
                 onClick={() => acknowledgeAlert(activeVisualAlert.id)}
               >
                 Acknowledge &amp; Dismiss
@@ -422,10 +496,10 @@ export function AppShell({
 
         {/* Alert History Drawer */}
         {showAlertsPanel && (
-          <div className="px-4 sm:px-6 pt-4 max-w-7xl w-full mx-auto">
+          <div className="px-4 sm:px-6 pt-4 max-w-7xl w-full mx-auto page-enter">
             <section
               aria-label="Notification Alert History"
-              className="surface-card rounded-2xl p-4 space-y-3 border-2 border-[#2563EB]/40"
+              className="surface-card rounded-2xl p-4 space-y-3 border-2 border-[#3867FF]/40"
             >
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -490,7 +564,11 @@ export function AppShell({
           </div>
         )}
 
-        <main id="main-content" className="flex-1 px-4 sm:px-6 py-6 max-w-7xl w-full mx-auto">
+        <main
+          id="main-content"
+          key={location.pathname}
+          className="flex-1 px-4 sm:px-6 py-6 max-w-7xl w-full mx-auto page-enter"
+        >
           {children}
         </main>
       </div>
@@ -501,10 +579,10 @@ export function AppShell({
           role="dialog"
           aria-modal="true"
           aria-label="Quick Communication Card"
-          className="fixed inset-0 z-50 bg-[#0A1628]/95 text-white p-6 flex flex-col items-center justify-center gap-5"
+          className="fixed inset-0 z-50 hero-mesh-bg text-white p-6 flex flex-col items-center justify-center gap-5 page-enter"
         >
           <div className="w-full max-w-2xl space-y-4 text-center">
-            <p className="text-xs font-extrabold uppercase tracking-widest text-emerald-300">
+            <p className="text-xs font-extrabold uppercase tracking-widest text-[#5EEAD4]">
               NAVIGUIDE AI &bull; QUICK COMMUNICATION CARD
             </p>
             <textarea
@@ -512,7 +590,7 @@ export function AppShell({
               value={globalCommText}
               onChange={(e) => setGlobalCommText(e.target.value)}
               aria-label="Communication message"
-              className="w-full rounded-2xl border-2 border-emerald-400/50 bg-[#0F213E] p-4 text-2xl font-bold text-white text-center"
+              className="w-full rounded-2xl border-2 border-[#12BFA5]/60 bg-[#0B1431]/90 p-4 text-2xl font-bold text-white text-center focus:outline-none focus:border-[#25C9E8]"
             />
             <div className="flex flex-wrap justify-center gap-2">
               {QUICK_COMM_GLOBAL.map((phrase) => (
@@ -520,7 +598,7 @@ export function AppShell({
                   key={phrase}
                   type="button"
                   onClick={() => setGlobalCommText(phrase)}
-                  className="rounded-xl border border-slate-600 bg-white/10 px-3 py-2 text-xs font-semibold hover:bg-white/20 cursor-pointer"
+                  className="rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold hover:bg-white/20 cursor-pointer"
                 >
                   {phrase}
                 </button>
@@ -544,7 +622,7 @@ export function AppShell({
               <Button
                 size="lg"
                 variant="outline"
-                className="bg-white/10 text-white border-slate-500"
+                className="!bg-white/10 !text-white !border-white/30"
                 onClick={() => setShowGlobalCommCard(false)}
               >
                 <X className="h-5 w-5" aria-hidden="true" />
@@ -557,7 +635,7 @@ export function AppShell({
 
       {/* Mobile Bottom Navigation */}
       <nav
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)] glass-surface"
         aria-label="Mobile Navigation"
       >
         <div className="grid grid-cols-5">
@@ -569,15 +647,15 @@ export function AppShell({
                 to={item.to}
                 className={({ isActive }) =>
                   clsx(
-                    'flex flex-col items-center justify-center py-2 text-[11px] font-semibold min-h-[56px]',
+                    'flex flex-col items-center justify-center py-2 text-[11px] font-bold min-h-[58px] transition-colors',
                     isActive
-                      ? 'text-[#2563EB]'
+                      ? 'text-[#3867FF]'
                       : 'text-[var(--text-secondary)]'
                   )
                 }
               >
                 <Icon className="h-5 w-5 mb-0.5" aria-hidden="true" />
-                <span>{item.shortLabel}</span>
+                <span className="truncate max-w-full px-1">{item.shortLabel}</span>
               </NavLink>
             );
           })}

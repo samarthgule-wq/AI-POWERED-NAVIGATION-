@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Map as MapIcon,
   Maximize2,
+  Navigation,
   Pause,
   Play,
   RotateCcw,
@@ -30,6 +31,7 @@ import {
   Badge,
   Button,
   Card,
+  EmptyState,
   FieldLabel,
   Input,
   Select,
@@ -235,15 +237,18 @@ export function LiveNavigationPage() {
         title="Live Navigation"
         subtitle={`${config.navigationPresentation.replace(/_/g, ' ')} presentation layer over shared routing engine.`}
       >
-        <Card className="max-w-xl mx-auto text-center space-y-4 py-10">
-          <h2 className="text-xl font-bold">No Active Route Selected</h2>
-          <p className="text-sm text-[var(--text-secondary)]">
-            Choose a destination in the Accessible Route Planner first to start turn-by-turn guidance.
-          </p>
-          <Button size="lg" onClick={() => navigate('/routes')}>
-            Open Accessible Route Planner
-          </Button>
-        </Card>
+        <EmptyState
+          className="max-w-xl mx-auto"
+          icon={<Navigation className="h-6 w-6" />}
+          title="No active route selected"
+          description="Choose a starting point and destination in the Accessible Route Planner to start turn-by-turn guidance."
+          action={
+            <Button size="lg" onClick={() => navigate('/routes')}>
+              <Navigation className="h-5 w-5" aria-hidden="true" />
+              Open Accessible Route Planner
+            </Button>
+          }
+        />
       </AppShell>
     );
   }
@@ -288,52 +293,71 @@ export function LiveNavigationPage() {
 
         {/* Primary Instruction Card — Shared Engine, Profile-Adapted Presentation */}
         <Card
-          className={`bg-[#0A1628] text-white space-y-5 ${
+          className={`hero-mesh-bg text-white space-y-5 shadow-2xl ${
             config.isDeaf
-              ? 'border-2 border-amber-400'
+              ? 'border-2 border-[#25C9E8]/70'
               : config.isNonSpeaking
-                ? 'border-2 border-emerald-400'
-                : 'border-2 border-[#2563EB]'
+                ? 'border-2 border-[#12BFA5]/70'
+                : config.isBlind
+                  ? 'border-2 border-[#8057F5]/70'
+                  : 'border-2 border-[#3867FF]/70'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge tone="green">
+              <Badge tone="teal">
                 Score {session.route.accessibilityScore}/100
               </Badge>
-              <Badge tone="blue">{config.navigationPresentation.replace(/_/g, ' ')}</Badge>
+              <Badge tone="cyan">{config.navigationPresentation.replace(/_/g, ' ')}</Badge>
               {config.isDeaf && (
-                <Badge tone="amber">
+                <Badge tone="orange">
                   <Vibrate className="h-3.5 w-3.5" aria-hidden="true" />
                   Visual + Vibration Turns
                 </Badge>
               )}
               {paused && <Badge tone="amber">Paused</Badge>}
             </div>
-            <span className="text-sm text-slate-300">
+            <span className="text-sm font-medium text-slate-200">
               {formatDistance(session.route.distanceMeters)} &bull;{' '}
               {formatDuration(session.route.durationSeconds)}
             </span>
           </div>
 
+          {!completed && session.route.steps.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#25C9E8] via-[#3867FF] to-[#12BFA5] transition-all duration-300"
+                  style={{
+                    width: `${Math.round(((stepIndex + 1) / session.route.steps.length) * 100)}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
           {completed ? (
             <div className="py-4 space-y-3">
-              <div className="flex items-center gap-2 text-emerald-400">
-                <CheckCircle2 className="h-7 w-7" aria-hidden="true" />
-                <h2 className="text-2xl font-bold">Destination Reached</h2>
+              <div className="flex items-center gap-2.5 text-[#12BFA5]">
+                <CheckCircle2 className="h-8 w-8" aria-hidden="true" />
+                <h2 className="text-2xl font-bold text-white">Destination Reached</h2>
               </div>
               <p className="text-slate-200">
                 Arrived at {session.destination.label}. Trip recorded to your navigation history.
               </p>
-              <Button onClick={handleStopNavigation}>Plan Another Route</Button>
+              <Button variant="accent" onClick={handleStopNavigation}>
+                Plan Another Route
+              </Button>
             </div>
           ) : (
             <>
               <div className="flex items-start gap-4">
                 {/* Large Directional Arrow (Extra prominent in Visual-First / Deaf mode) */}
                 <div
-                  className={`flex shrink-0 items-center justify-center rounded-2xl bg-[#2563EB] text-white ${
-                    config.isDeaf ? 'h-24 w-24' : 'h-16 w-16'
+                  className={`flex shrink-0 items-center justify-center rounded-2xl shadow-lg ${
+                    config.isDeaf
+                      ? 'h-24 w-24 bg-gradient-to-br from-[#FF9B54] to-[#f59e0b] text-slate-950'
+                      : 'h-16 w-16 brand-gradient-bg text-white'
                   }`}
                   aria-hidden="true"
                 >
@@ -348,31 +372,31 @@ export function LiveNavigationPage() {
 
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-xs uppercase tracking-wider text-blue-300 font-bold">
+                    <p className="text-xs uppercase tracking-wider text-[#25C9E8] font-bold">
                       Step {stepIndex + 1} of {session.route.steps.length}
                     </p>
                     {config.isDeaf && (
-                      <span className="rounded bg-amber-400 px-2 py-0.5 text-xs font-extrabold text-slate-950">
+                      <span className="rounded-lg bg-[#FF9B54] px-2.5 py-0.5 text-xs font-extrabold text-slate-950">
                         {directionLabel}
                       </span>
                     )}
                     {currentStep && (
-                      <span className="text-xs font-bold text-slate-300">
+                      <span className="text-xs font-bold text-slate-200">
                         {formatDistance(currentStep.distanceMeters)}
                       </span>
                     )}
                   </div>
-                  <h2 className="text-2xl sm:text-3xl font-extrabold leading-snug" aria-live="polite">
+                  <h2 className="text-2xl sm:text-3xl font-extrabold leading-snug tracking-tight" aria-live="polite">
                     {currentStep?.instruction ?? 'Proceed along highlighted path.'}
                   </h2>
                   {currentStep?.accessibilityCue && (
-                    <p className="text-sm text-amber-300">{currentStep.accessibilityCue}</p>
+                    <p className="text-sm text-[#FF9B54] font-medium">{currentStep.accessibilityCue}</p>
                   )}
                 </div>
               </div>
 
               {/* Large Mobile-First Action Buttons */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
                 {!config.isDeaf && (
                   <Button size="lg" variant="primary" onClick={handleRepeat}>
                     <Volume2 className="h-5 w-5" aria-hidden="true" />
@@ -382,7 +406,7 @@ export function LiveNavigationPage() {
                 {config.isNonSpeaking && (
                   <Button
                     size="lg"
-                    variant="primary"
+                    variant="accent"
                     onClick={() =>
                       setShowHelpCard(
                         `Please guide me to ${session.destination.label}. Current step: ${currentStep?.instruction ?? ''}`
@@ -416,7 +440,7 @@ export function LiveNavigationPage() {
 
         {/* Non-Speaking Destination Communication Bar */}
         {config.isNonSpeaking && (
-          <Card className="border-emerald-500/40 bg-emerald-500/10 flex flex-wrap items-center justify-between gap-3">
+          <Card variant="elevated" className="border-[#12BFA5]/40 bg-[#12BFA5]/10 flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-sm font-bold">Destination Communication Assistant</p>
               <p className="text-xs text-[var(--text-secondary)]">
@@ -426,7 +450,7 @@ export function LiveNavigationPage() {
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
-                variant="primary"
+                variant="accent"
                 onClick={() =>
                   speakText(`Please take me to ${session.destination.label}.`, {
                     volume: preferences.alertVolume,
@@ -555,22 +579,38 @@ export function LiveNavigationPage() {
         )}
 
         {/* Text Step-by-Step List (Screen-Reader & Text-First Friendly) */}
-        <Card className="space-y-3">
-          <h3 className="text-base font-bold">All Route Steps ({session.route.steps.length})</h3>
+        <Card variant="elevated" className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-bold tracking-tight">
+              All Route Steps ({session.route.steps.length})
+            </h3>
+            <Badge tone="blue">Step {stepIndex + 1} Active</Badge>
+          </div>
           <ol className="space-y-2">
             {session.route.steps.map((step, idx) => (
               <li
                 key={idx}
-                className={`rounded-xl p-3 text-sm flex items-center justify-between gap-2 ${
+                className={`rounded-xl p-3.5 text-sm flex items-center justify-between gap-2 transition-all ${
                   idx === stepIndex
-                    ? 'border-2 border-[#2563EB] bg-blue-500/10 font-bold'
-                    : 'elevated-card'
+                    ? 'border-2 border-[#3867FF] bg-[#3867FF]/10 font-bold shadow-sm'
+                    : idx < stepIndex
+                      ? 'elevated-card opacity-70'
+                      : 'elevated-card'
                 }`}
               >
-                <span>
-                  {idx + 1}. {step.instruction}
+                <span className="flex items-center gap-2.5">
+                  <span
+                    className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                      idx === stepIndex
+                        ? 'brand-gradient-bg text-white'
+                        : 'bg-[var(--border-subtle)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {idx + 1}
+                  </span>
+                  <span>{step.instruction}</span>
                 </span>
-                <span className="text-xs text-[var(--text-secondary)] shrink-0">
+                <span className="text-xs font-medium text-[var(--text-secondary)] shrink-0">
                   {formatDistance(step.distanceMeters)}
                 </span>
               </li>
@@ -580,7 +620,7 @@ export function LiveNavigationPage() {
 
         {/* Map (Shown by default for Deaf & Non-Speaking; optional toggle for Blind) */}
         {(!config.isBlind || showMapForBlind) && (
-          <Card>
+          <Card variant="elevated">
             <InteractiveMap
               center={centerPos}
               userLocation={livePos ?? [session.origin.lat, session.origin.lng]}
@@ -596,9 +636,10 @@ export function LiveNavigationPage() {
           <div
             role="dialog"
             aria-modal="true"
-            className="fixed inset-0 z-50 bg-[#0A1628] text-white p-6 flex flex-col items-center justify-center text-center gap-6"
+            className="fixed inset-0 z-50 hero-mesh-bg text-white p-6 flex flex-col items-center justify-center text-center gap-6"
           >
-            <p className="text-3xl sm:text-5xl font-extrabold max-w-3xl">{showHelpCard}</p>
+            <Badge tone="cyan">Helper Guidance Card</Badge>
+            <p className="text-3xl sm:text-5xl font-extrabold max-w-3xl leading-tight">{showHelpCard}</p>
             <div className="flex gap-3">
               <Button size="lg" onClick={() => speakText(showHelpCard)}>
                 <Volume2 className="h-5 w-5" aria-hidden="true" />
@@ -607,7 +648,7 @@ export function LiveNavigationPage() {
               <Button
                 size="lg"
                 variant="outline"
-                className="bg-white/10 text-white border-slate-500"
+                className="bg-white/10 text-white border-white/25 hover:bg-white/20"
                 onClick={() => setShowHelpCard(null)}
               >
                 <X className="h-5 w-5" aria-hidden="true" />

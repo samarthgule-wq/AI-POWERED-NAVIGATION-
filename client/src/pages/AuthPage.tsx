@@ -1,16 +1,31 @@
 import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Compass, Lock, Mail, User } from 'lucide-react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  EarOff,
+  Eye,
+  EyeOff,
+  Lock,
+  Mail,
+  MessageSquare,
+  ShieldCheck,
+  Sparkles,
+  User,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useAccessibility } from '../contexts/AccessibilityContext';
-import { Button, Card, FieldLabel, Input } from '../components/ui/Primitives';
+import { NaviGuideLogo } from '../components/brand/NaviGuideLogo';
+import { Badge, Button, Card, FieldLabel, Input } from '../components/ui/Primitives';
 
 export function AuthPage() {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const { login, register } = useAuth();
@@ -26,6 +41,7 @@ export function AuthPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setSuccessMsg(null);
     if (!email.includes('@')) {
       setError('Please enter a valid email address.');
       return;
@@ -46,12 +62,14 @@ export function AuthPage() {
         const isDeafOnly =
           loggedUser.preferences.modes.includes('DEAF') &&
           !loggedUser.preferences.modes.includes('BLIND');
+        setSuccessMsg(`Welcome back, ${loggedUser.fullName}! Loading your workspace...`);
         announce(`Signed in as ${loggedUser.fullName}.`, {
           speak: !isDeafOnly && loggedUser.preferences.voiceInstructions,
         });
         navigate(loggedUser.onboarded ? from : '/onboarding', { replace: true });
       } else {
         const newUser = await register(email, password, fullName);
+        setSuccessMsg(`Account created for ${newUser.fullName}. Opening personalization...`);
         announce(`Account created for ${newUser.fullName}. Continuing to accessibility setup.`);
         navigate('/onboarding', { replace: true });
       }
@@ -69,170 +87,296 @@ export function AuthPage() {
     setEmail(demoEmail);
     setPassword(demoPassword);
     setError(null);
+    setSuccessMsg(null);
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[var(--bg-page)] px-4 py-12">
-      <div className="w-full max-w-md space-y-6">
-        <div className="text-center space-y-2">
-          <Link to="/" className="inline-flex items-center gap-2 text-xl font-bold">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#2563EB] text-white">
-              <Compass className="h-6 w-6" aria-hidden="true" />
-            </span>
-            NAVIGUIDE AI
+    <div className="min-h-screen grid lg:grid-cols-12 bg-[var(--bg-page)] text-[var(--text-primary)]">
+      {/* Left Split-Screen Brand & Feature Showcase */}
+      <aside className="lg:col-span-5 hero-mesh-bg text-white p-8 sm:p-10 lg:p-12 flex flex-col justify-between gap-8">
+        <div className="space-y-8">
+          <Link to="/" className="inline-block">
+            <NaviGuideLogo
+              size="md"
+              showWordmark
+              wordmarkTone="light"
+              subtitle="Accessible Mobility AI"
+            />
           </Link>
-          <p className="text-sm text-[var(--text-secondary)]">
-            Sign in or create an account to save your accessibility profile, routes, and reports.
-          </p>
-        </div>
 
-        <Card className="space-y-5">
-          <div className="grid grid-cols-2 gap-2 rounded-xl bg-[var(--bg-elevated)] p-1" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'login'}
-              onClick={() => {
-                setMode('login');
-                setError(null);
-              }}
-              className={`min-h-[44px] rounded-lg text-sm font-semibold cursor-pointer ${
-                mode === 'login' ? 'bg-[#2563EB] text-white' : 'text-[var(--text-secondary)]'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'register'}
-              onClick={() => {
-                setMode('register');
-                setError(null);
-              }}
-              className={`min-h-[44px] rounded-lg text-sm font-semibold cursor-pointer ${
-                mode === 'register' ? 'bg-[#2563EB] text-white' : 'text-[var(--text-secondary)]'
-              }`}
-            >
-              Create Account
-            </button>
+          <div className="space-y-4">
+            <Badge tone="cyan" className="!bg-white/10 !text-[#A5F3FC] !border-[#25C9E8]/35">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              Tailored To Your Abilities
+            </Badge>
+            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight">
+              Your personalized navigation experience awaits.
+            </h1>
+            <p className="text-sm sm:text-base text-slate-200 leading-relaxed max-w-md">
+              Sign in or create an account to save your Blind, Deaf, Non-Speaking, or combined accessibility preferences, saved phrases, and trusted contacts across devices.
+            </p>
           </div>
 
-          {error && (
-            <div
-              role="alert"
-              className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm font-medium text-red-700 dark:text-red-300"
-            >
-              {error}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-            {mode === 'register' && (
+          <div className="grid sm:grid-cols-3 lg:grid-cols-1 gap-3">
+            <div className="rounded-2xl border border-white/15 bg-white/8 p-3.5 flex items-center gap-3 backdrop-blur-sm">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#3867FF]/30 text-[#25C9E8]">
+                <EyeOff className="h-5 w-5" aria-hidden="true" />
+              </div>
               <div>
-                <FieldLabel htmlFor="auth-fullname">Full Name</FieldLabel>
-                <div className="relative">
-                  <User className="h-4 w-4 absolute left-3.5 top-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
-                  <Input
-                    id="auth-fullname"
-                    type="text"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Alex Rivera"
-                    className="pl-10"
-                    aria-invalid={Boolean(error && fullName.trim().length < 2)}
-                  />
-                </div>
+                <p className="text-sm font-bold">Blind / Low-Vision</p>
+                <p className="text-xs text-slate-300">Audio-first guidance &amp; AI camera alerts</p>
+              </div>
+            </div>
+            <div className="rounded-2xl border border-white/15 bg-white/8 p-3.5 flex items-center gap-3 backdrop-blur-sm">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FF9B54]/25 text-[#FF9B54]">
+                <EarOff className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div>
+                <p className="text-sm font-bold">Deaf / Hard-of-Hearing</p>
+                <p className="text-xs text-slate-300">Visual arrows, vibration alerts &amp; live captions</p>
+              </div>
+            </div>
+            <div className="rounded-2xl border border-white/15 bg-white/8 p-3.5 flex items-center gap-3 backdrop-blur-sm">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#12BFA5]/25 text-[#5EEAD4]">
+                <MessageSquare className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div>
+                <p className="text-sm font-bold">Non-Speaking</p>
+                <p className="text-xs text-slate-300">Text-to-speech, AAC board &amp; quick cards</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <p className="text-xs text-slate-300 flex items-center gap-2">
+          <ShieldCheck className="h-4 w-4 text-[#12BFA5] shrink-0" aria-hidden="true" />
+          Protected with scrypt password hashing &amp; JWT authentication.
+        </p>
+      </aside>
+
+      {/* Right Authentication Form Panel */}
+      <main className="lg:col-span-7 flex items-center justify-center p-6 sm:p-10 page-mesh-tint">
+        <div className="w-full max-w-md space-y-6 page-enter">
+          <Card className="space-y-5 p-6 sm:p-7">
+            <div className="space-y-1">
+              <h2 className="text-2xl font-extrabold tracking-tight">
+                {mode === 'login' ? 'Welcome back' : 'Create your account'}
+              </h2>
+              <p className="text-sm text-[var(--text-secondary)]">
+                {mode === 'login'
+                  ? 'Sign in to restore your saved accessibility configuration.'
+                  : 'Get started in seconds and personalize your experience.'}
+              </p>
+            </div>
+
+            <div
+              className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--bg-elevated)] p-1 border border-[var(--border-subtle)]"
+              role="tablist"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'login'}
+                onClick={() => {
+                  setMode('login');
+                  setError(null);
+                  setSuccessMsg(null);
+                }}
+                className={`min-h-[44px] rounded-lg text-sm font-bold transition-all cursor-pointer ${
+                  mode === 'login'
+                    ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white shadow-sm'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'register'}
+                onClick={() => {
+                  setMode('register');
+                  setError(null);
+                  setSuccessMsg(null);
+                }}
+                className={`min-h-[44px] rounded-lg text-sm font-bold transition-all cursor-pointer ${
+                  mode === 'register'
+                    ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white shadow-sm'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Create Account
+              </button>
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="rounded-xl border border-red-500/40 bg-red-500/12 px-4 py-3 text-sm font-semibold text-red-700 dark:text-red-300"
+              >
+                {error}
               </div>
             )}
 
-            <div>
-              <FieldLabel htmlFor="auth-email">Email Address</FieldLabel>
-              <div className="relative">
-                <Mail className="h-4 w-4 absolute left-3.5 top-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
-                <Input
-                  id="auth-email"
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="pl-10"
-                  autoComplete="email"
-                />
+            {successMsg && (
+              <div
+                role="status"
+                className="rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-4 py-3 text-sm font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-2"
+              >
+                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {successMsg}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+              {mode === 'register' && (
+                <div>
+                  <FieldLabel htmlFor="auth-fullname">Full Name</FieldLabel>
+                  <div className="relative">
+                    <User
+                      className="h-4 w-4 absolute left-3.5 top-3.5 text-[var(--text-secondary)]"
+                      aria-hidden="true"
+                    />
+                    <Input
+                      id="auth-fullname"
+                      type="text"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Alex Rivera"
+                      className="pl-10"
+                      aria-invalid={Boolean(error && fullName.trim().length < 2)}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <FieldLabel htmlFor="auth-email">Email Address</FieldLabel>
+                <div className="relative">
+                  <Mail
+                    className="h-4 w-4 absolute left-3.5 top-3.5 text-[var(--text-secondary)]"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    id="auth-email"
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="pl-10"
+                    autoComplete="email"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <FieldLabel htmlFor="auth-password" hint="Min 8 characters">
+                  Password
+                </FieldLabel>
+                <div className="relative">
+                  <Lock
+                    className="h-4 w-4 absolute left-3.5 top-3.5 text-[var(--text-secondary)]"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    id="auth-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="pl-10 pr-12"
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showPassword}
+                    className="absolute right-2 top-1.5 min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <Button type="submit" className="w-full" size="lg" disabled={submitting}>
+                {submitting ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="h-4 w-4 rounded-full border-2 border-white/40 border-t-white animate-spin"
+                    />
+                    {mode === 'login' ? 'Signing in...' : 'Creating account...'}
+                  </>
+                ) : mode === 'login' ? (
+                  <>
+                    Sign In
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </>
+                ) : (
+                  <>
+                    Create Account &amp; Personalize
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </>
+                )}
+              </Button>
+            </form>
+
+            <div className="border-t border-[var(--border-subtle)] pt-4 space-y-2.5">
+              <p className="text-xs font-bold text-[var(--text-secondary)]">
+                Quick Evaluation Accounts (DemoPass123! / AdminPass123!)
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fillCredentials('blind@naviguide.ai', 'DemoPass123!')}
+                >
+                  Blind Mode
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fillCredentials('deaf@naviguide.ai', 'DemoPass123!')}
+                >
+                  Deaf Mode
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fillCredentials('nonspeaking@naviguide.ai', 'DemoPass123!')}
+                >
+                  Non-Speaking
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fillCredentials('admin@naviguide.ai', 'AdminPass123!')}
+                >
+                  Admin Account
+                </Button>
               </div>
             </div>
+          </Card>
 
-            <div>
-              <FieldLabel htmlFor="auth-password" hint="Min 8 characters">
-                Password
-              </FieldLabel>
-              <div className="relative">
-                <Lock className="h-4 w-4 absolute left-3.5 top-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
-                <Input
-                  id="auth-password"
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="pl-10"
-                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                />
-              </div>
-            </div>
-
-            <Button type="submit" className="w-full" size="lg" disabled={submitting}>
-              {submitting
-                ? 'Please wait...'
-                : mode === 'login'
-                  ? 'Sign In'
-                  : 'Create Account & Setup Accessibility'}
-            </Button>
-          </form>
-
-          <div className="border-t border-[var(--border-subtle)] pt-4 space-y-2">
-            <p className="text-xs font-semibold text-[var(--text-secondary)]">
-              Seeded Evaluation Accounts (Password: DemoPass123! / AdminPass123!)
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => fillCredentials('deaf@naviguide.ai', 'DemoPass123!')}
-              >
-                Deaf Mode User
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => fillCredentials('blind@naviguide.ai', 'DemoPass123!')}
-              >
-                Blind Mode User
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => fillCredentials('nonspeaking@naviguide.ai', 'DemoPass123!')}
-              >
-                Non-Speaking User
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => fillCredentials('admin@naviguide.ai', 'AdminPass123!')}
-              >
-                Admin Account
-              </Button>
-            </div>
-          </div>
-        </Card>
-      </div>
+          <p className="text-center text-xs text-[var(--text-secondary)]">
+            <Link to="/" className="hover:underline font-semibold text-[#3867FF]">
+              &larr; Back to NAVIGUIDE AI Home
+            </Link>
+          </p>
+        </div>
+      </main>
     </div>
   );
 }

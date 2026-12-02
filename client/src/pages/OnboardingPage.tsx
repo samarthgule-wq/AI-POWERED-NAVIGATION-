@@ -19,7 +19,9 @@ import type {
 } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { useAccessibility } from '../contexts/AccessibilityContext';
+import { NaviGuideLogo } from '../components/brand/NaviGuideLogo';
 import {
+  Badge,
   Button,
   Card,
   FieldLabel,
@@ -37,6 +39,7 @@ const CORE_CARDS: Array<{
   capabilitySummary: string;
   icon: React.ComponentType<{ className?: string }>;
   accent: string;
+  iconBg: string;
 }> = [
   {
     id: 'BLIND',
@@ -46,7 +49,8 @@ const CORE_CARDS: Array<{
     capabilitySummary:
       'Audio-first guidance, voice destination search, AI obstacle camera, spoken surroundings, screen-reader optimization & vibration alerts.',
     icon: EyeOff,
-    accent: 'border-[#2563EB] bg-blue-500/10 ring-[#2563EB]/40',
+    accent: 'border-[#3867FF] bg-[#3867FF]/10 ring-[#3867FF]/35',
+    iconBg: 'bg-gradient-to-br from-[#3867FF] to-[#25C9E8] text-white',
   },
   {
     id: 'DEAF',
@@ -56,7 +60,8 @@ const CORE_CARDS: Array<{
     capabilitySummary:
       'Visual-first navigation, large directional arrows, prominent visual & vibration alerts, live speech-to-text captions & sign-language tools.',
     icon: EarOff,
-    accent: 'border-amber-500 bg-amber-500/10 ring-amber-500/40',
+    accent: 'border-[#FF9B54] bg-[#FF9B54]/12 ring-[#FF9B54]/35',
+    iconBg: 'bg-gradient-to-br from-[#FF9B54] to-[#F59E0B] text-white',
   },
   {
     id: 'NON_SPEAKING',
@@ -66,7 +71,8 @@ const CORE_CARDS: Array<{
     capabilitySummary:
       'Communication-first board, text-to-speech, picture AAC cards, customizable quick phrases, AI sentence suggestions & visual navigation.',
     icon: MessageSquare,
-    accent: 'border-emerald-600 bg-emerald-500/10 ring-emerald-500/40',
+    accent: 'border-[#12BFA5] bg-[#12BFA5]/12 ring-[#12BFA5]/35',
+    iconBg: 'bg-gradient-to-br from-[#12BFA5] to-[#8057F5] text-white',
   },
 ];
 
@@ -155,7 +161,6 @@ export function OnboardingPage() {
         return clean.filter((m) => m !== mode);
       }
       const next = [...clean, mode];
-      // Intelligently sync non-speaking defaults when combined with Deaf/Blind
       if (mode === 'DEAF' || next.includes('DEAF')) {
         setSpeech((s) => ({ ...s, hearsNormally: !next.includes('DEAF') }));
       }
@@ -264,13 +269,39 @@ export function OnboardingPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[var(--bg-page)] px-4 py-10">
-      <div className="max-w-4xl mx-auto space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="min-h-screen bg-[var(--bg-page)] page-mesh-tint px-4 py-8 sm:py-12">
+      <div className="max-w-4xl mx-auto space-y-6 page-enter">
+        {/* Header + Progress Bar */}
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <NaviGuideLogo size="sm" showWordmark subtitle="Personalization Setup" />
+            <div className="flex items-center gap-2">
+              <Badge tone="purple">Step {step} of 2</Badge>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  speakText(
+                    'Which accessibility experience would you like to use? Option A: I cannot see or have difficulty seeing. Option B: I cannot hear or have difficulty hearing. Option C: I cannot speak or have difficulty speaking. Multiple selections are allowed.',
+                    { interrupt: true }
+                  )
+                }
+              >
+                <Volume2 className="h-4 w-4" aria-hidden="true" />
+                Read Aloud
+              </Button>
+            </div>
+          </div>
+
+          <div className="h-2 w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+            <div
+              className="h-full rounded-full brand-gradient-bg transition-all duration-300"
+              style={{ width: step === 1 ? '50%' : '100%' }}
+            />
+          </div>
+
           <div className="space-y-2">
-            <p className="text-xs font-extrabold uppercase tracking-wider text-[#2563EB]">
-              Step {step} of 2 &bull; NAVIGUIDE AI Personalization
-            </p>
             <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
               Which accessibility experience would you like to use?
             </h1>
@@ -278,26 +309,12 @@ export function OnboardingPage() {
               Select one or multiple profiles below. Your selection dynamically configures the entire NAVIGUIDE AI application and is saved to your account.
             </p>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              speakText(
-                'Which accessibility experience would you like to use? Option A: I cannot see or have difficulty seeing. Option B: I cannot hear or have difficulty hearing. Option C: I cannot speak or have difficulty speaking. Multiple selections are allowed.',
-                { interrupt: true }
-              )
-            }
-          >
-            <Volume2 className="h-4 w-4" aria-hidden="true" />
-            Read Aloud
-          </Button>
         </div>
 
         {error && (
           <div
             role="alert"
-            className="rounded-xl border border-red-500/40 bg-red-500/10 p-3.5 text-sm font-medium text-red-700 dark:text-red-300"
+            className="rounded-xl border border-red-500/40 bg-red-500/10 p-3.5 text-sm font-semibold text-red-700 dark:text-red-300"
           >
             {error}
           </div>
@@ -316,15 +333,15 @@ export function OnboardingPage() {
                     onClick={() => toggleCoreMode(card.id)}
                     aria-pressed={selected}
                     aria-label={`${card.description} ${card.title}`}
-                    className={`text-left rounded-3xl border-2 p-6 transition-all cursor-pointer min-h-[230px] flex flex-col justify-between ${
+                    className={`text-left rounded-3xl border-2 p-6 transition-all duration-200 cursor-pointer min-h-[240px] flex flex-col justify-between ${
                       selected
-                        ? `${card.accent} ring-2`
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)]'
+                        ? `${card.accent} ring-2 shadow-lg`
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#3867FF]/50 hover:-translate-y-0.5'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2.5">
-                        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] text-[#2563EB]">
+                        <div className={`flex h-13 w-13 items-center justify-center rounded-2xl shadow-sm ${card.iconBg}`}>
                           <Icon className="h-7 w-7" aria-hidden="true" />
                         </div>
                         <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--bg-elevated)] text-sm font-extrabold">
@@ -332,7 +349,7 @@ export function OnboardingPage() {
                         </span>
                       </div>
                       {selected && (
-                        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#2563EB] text-white">
+                        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white shadow">
                           <Check className="h-5 w-5" aria-hidden="true" />
                         </span>
                       )}
@@ -341,7 +358,7 @@ export function OnboardingPage() {
                       <h2 className="text-base font-extrabold tracking-tight">
                         {card.title}
                       </h2>
-                      <p className="text-sm font-semibold text-[var(--text-primary)] leading-snug">
+                      <p className="text-sm font-bold text-[var(--text-primary)] leading-snug">
                         {card.description}
                       </p>
                       <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
@@ -360,12 +377,14 @@ export function OnboardingPage() {
                 aria-pressed={hasOther}
                 className={`w-full text-left rounded-2xl border p-4 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
                   hasOther
-                    ? 'border-[#2563EB] bg-blue-500/10'
+                    ? 'border-[#3867FF] bg-[#3867FF]/10'
                     : 'border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)]'
                 }`}
               >
                 <div className="flex items-center gap-3">
-                  <Accessibility className="h-6 w-6 text-[#2563EB]" aria-hidden="true" />
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#8057F5]/15 text-[#8057F5]">
+                    <Accessibility className="h-5 w-5" aria-hidden="true" />
+                  </div>
                   <div>
                     <p className="font-bold text-base">
                       I have other mobility or accessibility requirements.
@@ -376,7 +395,7 @@ export function OnboardingPage() {
                   </div>
                 </div>
                 {hasOther && (
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#2563EB] text-white">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white">
                     <Check className="h-4 w-4" aria-hidden="true" />
                   </span>
                 )}
@@ -442,9 +461,9 @@ export function OnboardingPage() {
             </p>
 
             {isBlindSelected && (
-              <Card className="space-y-3 border-l-4 border-l-[#2563EB]">
+              <Card className="space-y-3 border-l-4 border-l-[#3867FF]">
                 <h2 className="text-xl font-bold flex items-center gap-2">
-                  <EyeOff className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
+                  <EyeOff className="h-5 w-5 text-[#3867FF]" aria-hidden="true" />
                   Blind / Low-Vision Preferences
                 </h2>
                 <div className="grid sm:grid-cols-2 gap-4">
@@ -521,9 +540,9 @@ export function OnboardingPage() {
             )}
 
             {isDeafSelected && (
-              <Card className="space-y-3 border-l-4 border-l-amber-500">
+              <Card className="space-y-3 border-l-4 border-l-[#FF9B54]">
                 <h2 className="text-xl font-bold flex items-center gap-2">
-                  <EarOff className="h-5 w-5 text-amber-600" aria-hidden="true" />
+                  <EarOff className="h-5 w-5 text-[#FF9B54]" aria-hidden="true" />
                   Deaf / Hard-of-Hearing Preferences
                 </h2>
                 <div className="grid sm:grid-cols-2 gap-4">
@@ -594,9 +613,9 @@ export function OnboardingPage() {
             )}
 
             {isNonSpeakingSelected && (
-              <Card className="space-y-3 border-l-4 border-l-emerald-600">
+              <Card className="space-y-3 border-l-4 border-l-[#12BFA5]">
                 <h2 className="text-xl font-bold flex items-center gap-2">
-                  <MessageSquare className="h-5 w-5 text-emerald-600" aria-hidden="true" />
+                  <MessageSquare className="h-5 w-5 text-[#12BFA5]" aria-hidden="true" />
                   Non-Speaking Communication Preferences
                 </h2>
                 <div className="grid sm:grid-cols-2 gap-4">

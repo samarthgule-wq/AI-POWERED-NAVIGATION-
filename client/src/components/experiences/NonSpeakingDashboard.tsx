@@ -151,21 +151,12 @@ export function NonSpeakingDashboard() {
   const [isPaused, setIsPaused] = useState(false);
   const [ttsNotice, setTtsNotice] = useState<string | null>(null);
 
-  // Fullscreen display card to show another person
   const [showBigCard, setShowBigCard] = useState<string | null>(null);
-
-  // AI suggestion state (never auto-speaks/sends without confirmation)
   const [aiSuggestions, setAiSuggestions] = useState<string[]>([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
-
-  // Picture AAC Board
   const [picCategory, setPicCategory] = useState<PictureCategory>('Health');
   const [pictureTokens, setPictureTokens] = useState<string[]>([]);
-
-  // Custom saved phrases
   const [newPhrase, setNewPhrase] = useState('');
-
-  // Location & Destination
   const [geoStatus, setGeoStatus] = useState<GeolocationStatus>({ state: 'IDLE' });
   const [destQuery, setDestQuery] = useState('');
   const [locationShareNotice, setLocationShareNotice] = useState<string | null>(null);
@@ -280,16 +271,16 @@ export function NonSpeakingDashboard() {
   return (
     <div className="space-y-6" aria-label="Non-Speaking Communication-First Dashboard">
       {/* Header Banner */}
-      <div className="rounded-2xl border-2 border-emerald-500/50 bg-emerald-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-600 text-white">
+      <div className="rounded-3xl border-2 border-[#12BFA5]/50 bg-gradient-to-r from-[#12BFA5]/14 via-[#25C9E8]/10 to-[#8057F5]/10 p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#12BFA5] to-[#8057F5] text-white shadow-md">
             <MessageSquare className="h-6 w-6" aria-hidden="true" />
           </div>
           <div>
-            <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#0F766E] dark:text-[#5EEAD4]">
               Non-Speaking Communication-First Experience
             </p>
-            <h2 className="text-lg font-bold">
+            <h2 className="text-lg font-extrabold">
               Communication Board, Text-to-Speech, Quick Help &amp; Visual Navigation
             </h2>
           </div>
@@ -301,21 +292,21 @@ export function NonSpeakingDashboard() {
       </div>
 
       {/* Priority 4: One-Tap Quick Help Bar */}
-      <Card className="space-y-3 border-l-4 border-l-emerald-600">
+      <Card className="space-y-3 border-l-4 border-l-[#12BFA5]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-base font-bold">4. Quick Help (One-Tap Display or Speak)</h3>
+            <h3 className="text-base font-extrabold">4. Quick Help (One-Tap Display or Speak)</h3>
             <p className="text-xs text-[var(--text-secondary)]">
               Tap any essential phrase below to immediately speak it aloud or display it fullscreen — no voice input required.
             </p>
           </div>
-          <Badge tone="green">Zero Voice Input Required</Badge>
+          <Badge tone="teal">Zero Voice Input Required</Badge>
         </div>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
           {QUICK_HELP_PHRASES.map((phrase) => (
             <div
               key={phrase}
-              className="elevated-card rounded-2xl p-3 flex flex-col justify-between gap-2.5 border-2 hover:border-emerald-500"
+              className="elevated-card rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 border-2 hover:border-[#12BFA5] transition-colors"
             >
               <p className="text-sm font-bold leading-snug">{phrase}</p>
               <div className="flex gap-1.5">
@@ -348,7 +339,7 @@ export function NonSpeakingDashboard() {
       {/* Priority 2 (Type a Message) & Priority 3 (Speak Message) */}
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-lg font-bold">2. Type a Message &amp; 3. Speak Message</h3>
+          <h3 className="text-lg font-extrabold">2. Type a Message &amp; 3. Speak Message</h3>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
@@ -381,7 +372,7 @@ export function NonSpeakingDashboard() {
           value={messageText}
           onChange={(e) => setMessageText(e.target.value)}
           placeholder="Type what you want to say... (e.g., Need hospital help)"
-          className="w-full rounded-2xl border-2 border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-lg font-medium focus:border-[#2563EB] focus:outline-none"
+          className="w-full rounded-2xl border-2 border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-lg font-medium focus:border-[#3867FF] focus:ring-3 focus:ring-[#3867FF]/15 focus:outline-none"
         />
 
         {ttsNotice && (
@@ -390,12 +381,11 @@ export function NonSpeakingDashboard() {
           </p>
         )}
         {locationShareNotice && (
-          <p className="text-xs text-emerald-700 dark:text-emerald-300 font-medium">
+          <p className="text-xs text-[#0D9488] dark:text-[#5EEAD4] font-semibold">
             {locationShareNotice}
           </p>
         )}
 
-        {/* TTS Playback Controls */}
         <div className="flex flex-wrap items-center gap-2.5">
           <Button
             type="button"
@@ -443,12 +433,11 @@ export function NonSpeakingDashboard() {
             onClick={handleSuggestClearer}
             disabled={loadingSuggestions || !messageText.trim()}
           >
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
+            <Sparkles className="h-4 w-4 text-[#25C9E8]" aria-hidden="true" />
             {loadingSuggestions ? 'Thinking...' : 'AI Suggest Clearer Sentence'}
           </Button>
         </div>
 
-        {/* Multilingual Voice, Speed, Language Controls */}
         <div className="grid sm:grid-cols-3 gap-3 pt-2 border-t border-[var(--border-subtle)]">
           <div>
             <FieldLabel htmlFor="ns-lang">Speech Language</FieldLabel>
@@ -491,16 +480,15 @@ export function NonSpeakingDashboard() {
               step={0.05}
               value={speechRate}
               onChange={(e) => setSpeechRate(Number(e.target.value))}
-              className="w-full h-11 accent-[#2563EB]"
+              className="w-full h-11 accent-[#3867FF]"
             />
           </div>
         </div>
 
-        {/* AI Suggestions Panel (Requires Explicit Confirmation) */}
         {aiSuggestions.length > 0 && (
-          <div className="rounded-2xl border border-blue-500/40 bg-blue-500/10 p-4 space-y-2.5">
+          <div className="rounded-2xl border border-[#8057F5]/40 bg-[#8057F5]/10 p-4 space-y-2.5">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-bold uppercase tracking-wider text-[#2563EB]">
+              <p className="text-xs font-extrabold uppercase tracking-wider text-[#8057F5]">
                 AI Suggestions (Tap to confirm — never auto-sent)
               </p>
               <button
@@ -544,16 +532,16 @@ export function NonSpeakingDashboard() {
         )}
       </Card>
 
-      {/* Priority 1: Communication Board (All Quick Phrases + Custom Saved + Picture Board) */}
+      {/* Priority 1: Communication Board */}
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-lg font-bold">1. Communication Board</h3>
+            <h3 className="text-lg font-extrabold">1. Communication Board</h3>
             <p className="text-xs text-[var(--text-secondary)]">
               Tap any card to speak aloud or display large text to someone nearby.
             </p>
           </div>
-          <Badge tone="green">
+          <Badge tone="teal">
             {allDefaultPhrases.length + (phrasesQuery.data?.length ?? 0)} Phrases
           </Badge>
         </div>
@@ -562,7 +550,7 @@ export function NonSpeakingDashboard() {
           {EXTRA_QUICK_PHRASES.map((phrase) => (
             <div
               key={phrase}
-              className="elevated-card rounded-2xl p-3.5 flex flex-col justify-between gap-3 border hover:border-emerald-500"
+              className="elevated-card rounded-2xl p-3.5 flex flex-col justify-between gap-3 border hover:border-[#12BFA5] transition-colors"
             >
               <p className="text-sm font-bold leading-snug">{phrase}</p>
               <div className="flex gap-1.5">
@@ -591,7 +579,6 @@ export function NonSpeakingDashboard() {
           ))}
         </div>
 
-        {/* Saved Personal Phrases */}
         <div className="pt-3 border-t border-[var(--border-subtle)] space-y-3">
           <h4 className="text-sm font-bold">My Saved Personal Phrases</h4>
           {user ? (
@@ -632,7 +619,7 @@ export function NonSpeakingDashboard() {
                       type="button"
                       aria-label={`Show saved phrase ${p.phrase}`}
                       onClick={() => setShowBigCard(p.phrase)}
-                      className="text-[#2563EB] hover:underline text-xs font-bold cursor-pointer px-1"
+                      className="text-[#3867FF] hover:underline text-xs font-bold cursor-pointer px-1"
                     >
                       Show
                     </button>
@@ -683,9 +670,9 @@ export function NonSpeakingDashboard() {
                 role="tab"
                 aria-selected={picCategory === cat}
                 onClick={() => setPicCategory(cat)}
-                className={`min-h-[40px] rounded-xl px-4 py-1.5 text-sm font-bold cursor-pointer ${
+                className={`min-h-[40px] rounded-xl px-4 py-1.5 text-sm font-bold cursor-pointer transition-all ${
                   picCategory === cat
-                    ? 'bg-[#2563EB] text-white'
+                    ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white shadow-sm'
                     : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                 }`}
               >
@@ -702,9 +689,9 @@ export function NonSpeakingDashboard() {
                   key={item.id}
                   type="button"
                   onClick={() => appendPictureToken(item.phraseToken)}
-                  className="elevated-card rounded-2xl p-4 flex flex-col items-center text-center gap-2 hover:border-[#2563EB] cursor-pointer"
+                  className="elevated-card rounded-2xl p-4 flex flex-col items-center text-center gap-2 hover:border-[#3867FF] cursor-pointer transition-colors"
                 >
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-500/15 text-[#2563EB]">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-[#3867FF]/15 to-[#8057F5]/15 text-[#3867FF]">
                     <Icon className="h-7 w-7" aria-hidden="true" />
                   </div>
                   <span className="font-bold text-sm">{item.label}</span>
@@ -718,7 +705,7 @@ export function NonSpeakingDashboard() {
       {/* Priority 5: Text-Based Destination Search & Visual Map */}
       <div className="grid lg:grid-cols-12 gap-5">
         <Card className="lg:col-span-7 space-y-3">
-          <h3 className="text-base font-bold">5. Search Destination &amp; Visual Navigation</h3>
+          <h3 className="text-base font-extrabold">5. Search Destination &amp; Visual Navigation</h3>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -763,7 +750,7 @@ export function NonSpeakingDashboard() {
 
         <Card className="lg:col-span-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-base font-bold">Nearby Accessible Places</h3>
+            <h3 className="text-base font-extrabold">Nearby Accessible Places</h3>
             <Button variant="ghost" size="sm" onClick={() => navigate('/facilities')}>
               Explore All
             </Button>
@@ -811,9 +798,9 @@ export function NonSpeakingDashboard() {
           role="dialog"
           aria-modal="true"
           aria-label="Message Display Card"
-          className="fixed inset-0 z-50 bg-[#0A1628] text-white p-6 flex flex-col items-center justify-center text-center gap-6"
+          className="fixed inset-0 z-50 hero-mesh-bg text-white p-6 flex flex-col items-center justify-center text-center gap-6 page-enter"
         >
-          <p className="text-xs font-extrabold uppercase tracking-widest text-emerald-300">
+          <p className="text-xs font-extrabold uppercase tracking-widest text-[#5EEAD4]">
             NAVIGUIDE AI &bull; COMMUNICATION CARD
           </p>
           <p className="text-3xl sm:text-5xl font-extrabold max-w-3xl leading-tight">
@@ -831,7 +818,7 @@ export function NonSpeakingDashboard() {
             <Button
               size="lg"
               variant="outline"
-              className="border-slate-500 bg-white/10 text-white hover:bg-white/20"
+              className="!border-white/30 !bg-white/10 !text-white hover:!bg-white/20"
               onClick={() => setShowBigCard(null)}
             >
               <X className="h-5 w-5" aria-hidden="true" />

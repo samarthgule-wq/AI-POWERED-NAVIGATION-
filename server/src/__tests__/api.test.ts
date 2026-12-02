@@ -10,6 +10,7 @@ const tempDbPath = path.join(os.tmpdir(), `naviguide-test-${Date.now()}.db`);
 process.env.DB_DRIVER = 'sqlite';
 process.env.SQLITE_PATH = tempDbPath;
 process.env.JWT_SECRET = 'test-secret-key-with-more-than-32-chars';
+process.env.CLIENT_ORIGIN = 'https://ai-powered-navigation.vercel.app';
 
 const { createApp } = await import('../index.js');
 const { scoreCandidateRoute } = await import('../services/routeScoring.js');
@@ -21,7 +22,7 @@ async function requestApp(
   method: string,
   url: string,
   options?: { body?: unknown; headers?: Record<string, string> }
-): Promise<{ status: number; json: <T>() => T }> {
+): Promise<{ status: number; headers: Record<string, string | string[]>; json: <T>() => T }> {
   return new Promise((resolve, reject) => {
     const payload = options?.body ? JSON.stringify(options.body) : '';
     const stream = new PassThrough();
@@ -73,7 +74,8 @@ async function requestApp(
         const text = Buffer.concat(chunks).toString('utf8');
         resolve({
           status: Number(this.statusCode),
-          json: <T>() => JSON.parse(text) as T,
+          headers: this.headers as Record<string, string | string[]>,
+          json: <T>() => JSON.parse(text || '{}') as T,
         });
       },
       on() {
@@ -652,4 +654,30 @@ test('TEST 5: Health check reports database connectivity and service status', as
   assert.equal(body.status, 'ok');
   assert.equal(body.dbConnected, true);
   assert.equal(body.dbDriver, 'sqlite');
+});
+
+test('TEST 6: CORS preflight and POST error responses allow configured Vercel production origin', async () => {
+  const preflight = await requestApp(app, 'OPTIONS', '/api/auth/login', {
+    headers: {
+      origin: 'https://ai-powered-navigation.vercel.app',
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'content-type,authorization',
+    },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(
+    preflight.headers['access-control-allow-origin'],
+    'https://ai-powered-navigation.vercel.app'
+  );
+  assert.equal(preflight.headers['access-control-allow-credentials'], 'true');
+
+  const loginErr = await requestApp(app, 'POST', '/api/auth/login', {
+    headers: { origin: 'https://ai-powered-navigation.vercel.app' },
+    body: { email: 'nonexistent@example.com', password: 'Password123!' },
+  });
+  assert.equal(loginErr.status, 401);
+  assert.equal(
+    loginErr.headers['access-control-allow-origin'],
+    'https://ai-powered-navigation.vercel.app'
+  );
 });

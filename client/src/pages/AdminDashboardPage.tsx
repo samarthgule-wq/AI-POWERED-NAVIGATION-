@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { UserFeedback, UserRole, VerificationStatus } from '../types';
 import { AppShell } from '../components/layout/AppShell';
-import { Badge, Button, Card, Input } from '../components/ui/Primitives';
+import { Badge, Button, Card, EmptyState, Input, Skeleton } from '../components/ui/Primitives';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
 
@@ -85,38 +85,53 @@ export function AdminDashboardPage() {
       subtitle="Verify community barrier reports, manage facilities & users, and review user feedback."
     >
       <div className="space-y-6">
-        {stats && (
+        {adminQuery.isLoading ? (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <Card className="space-y-1">
-              <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+            <Skeleton className="h-24" />
+            <Skeleton className="h-24" />
+            <Skeleton className="h-24" />
+            <Skeleton className="h-24" />
+          </div>
+        ) : stats ? (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <Card variant="elevated" className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
                 <span>Registered Users</span>
-                <Users className="h-4 w-4 text-[#2563EB]" aria-hidden="true" />
+                <div className="h-7 w-7 rounded-lg bg-[#3867FF]/12 text-[#3867FF] flex items-center justify-center">
+                  <Users className="h-4 w-4" aria-hidden="true" />
+                </div>
               </div>
-              <p className="text-2xl font-extrabold">{stats.registeredUsers}</p>
+              <p className="text-2xl font-extrabold tracking-tight">{stats.registeredUsers}</p>
             </Card>
-            <Card className="space-y-1">
-              <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+            <Card variant="elevated" className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
                 <span>Total Reports</span>
-                <AlertTriangle className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                <div className="h-7 w-7 rounded-lg bg-[#FF9B54]/14 text-[#FF9B54] flex items-center justify-center">
+                  <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                </div>
               </div>
-              <p className="text-2xl font-extrabold">{stats.totalReports}</p>
+              <p className="text-2xl font-extrabold tracking-tight">{stats.totalReports}</p>
             </Card>
-            <Card className="space-y-1">
-              <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+            <Card variant="elevated" className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
                 <span>Verified Reports</span>
-                <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                <div className="h-7 w-7 rounded-lg bg-[#12BFA5]/14 text-[#12BFA5] flex items-center justify-center">
+                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                </div>
               </div>
-              <p className="text-2xl font-extrabold">{stats.verifiedReports}</p>
+              <p className="text-2xl font-extrabold tracking-tight">{stats.verifiedReports}</p>
             </Card>
-            <Card className="space-y-1">
-              <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+            <Card variant="elevated" className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
                 <span>Unresolved Obstacles</span>
-                <XCircle className="h-4 w-4 text-red-600" aria-hidden="true" />
+                <div className="h-7 w-7 rounded-lg bg-red-500/14 text-red-500 flex items-center justify-center">
+                  <XCircle className="h-4 w-4" aria-hidden="true" />
+                </div>
               </div>
-              <p className="text-2xl font-extrabold">{stats.unresolvedObstacles}</p>
+              <p className="text-2xl font-extrabold tracking-tight">{stats.unresolvedObstacles}</p>
             </Card>
           </div>
-        )}
+        ) : null}
 
         {/* Section Tabs */}
         <div className="flex flex-wrap gap-2" role="tablist">
@@ -294,15 +309,18 @@ export function AdminDashboardPage() {
             )}
 
             {tab === 'FEEDBACK' && (
-              <Card className="space-y-4">
-                <h2 className="text-lg font-bold flex items-center gap-2">
-                  <MessageSquare className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
+              <Card variant="elevated" className="space-y-4">
+                <h2 className="text-lg font-bold flex items-center gap-2 tracking-tight">
+                  <MessageSquare className="h-5 w-5 text-[#3867FF]" aria-hidden="true" />
                   User Feedback Review
                 </h2>
                 {(adminQuery.data?.feedback?.length ?? 0) === 0 ? (
-                  <p className="text-sm text-[var(--text-secondary)]">
-                    No user feedback submitted yet.
-                  </p>
+                  <EmptyState
+                    className="py-6 px-4"
+                    icon={<MessageSquare className="h-5 w-5" />}
+                    title="No user feedback submitted yet"
+                    description="User accessibility ratings and suggestions will appear here for team triage."
+                  />
                 ) : (
                   <div className="space-y-3">
                     {(adminQuery.data?.feedback ?? []).map((fb) => (
@@ -341,8 +359,8 @@ export function AdminDashboardPage() {
 
           {/* Right Column: Most Reported Areas, Facility Stats, Audit Log */}
           <div className="space-y-5">
-            <Card className="space-y-3">
-              <h2 className="text-base font-bold">Most Reported Areas</h2>
+            <Card variant="elevated" className="space-y-3">
+              <h2 className="text-base font-bold tracking-tight">Most Reported Areas</h2>
               <ul className="space-y-2 text-sm">
                 {(stats?.mostReportedAreas ?? []).map((area) => (
                   <li
@@ -350,14 +368,14 @@ export function AdminDashboardPage() {
                     className="flex items-center justify-between elevated-card rounded-xl px-3 py-2"
                   >
                     <span className="truncate">{area.area}</span>
-                    <Badge tone="amber">{area.count}</Badge>
+                    <Badge tone="orange">{area.count}</Badge>
                   </li>
                 ))}
               </ul>
             </Card>
 
-            <Card className="space-y-3">
-              <h2 className="text-base font-bold">
+            <Card variant="elevated" className="space-y-3">
+              <h2 className="text-base font-bold tracking-tight">
                 Facility Statistics ({stats?.verifiedFacilities ?? 0}/{stats?.totalFacilities ?? 0} Verified)
               </h2>
               <ul className="space-y-2 text-xs">
@@ -370,8 +388,8 @@ export function AdminDashboardPage() {
               </ul>
             </Card>
 
-            <Card className="space-y-3">
-              <h2 className="text-base font-bold">Recent Admin Activity</h2>
+            <Card variant="elevated" className="space-y-3">
+              <h2 className="text-base font-bold tracking-tight">Recent Admin Activity</h2>
               {(stats?.recentActivity.length ?? 0) === 0 ? (
                 <p className="text-xs text-[var(--text-secondary)]">
                   No moderation actions logged yet.

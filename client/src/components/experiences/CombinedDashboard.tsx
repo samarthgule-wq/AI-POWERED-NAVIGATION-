@@ -14,8 +14,8 @@ export function CombinedDashboard() {
     label: string;
     icon: typeof EarOff;
   }> = [];
-  if (isDeaf) availableTabs.push({ id: 'DEAF', label: 'Deaf & Captions', icon: EarOff });
   if (isBlind) availableTabs.push({ id: 'BLIND', label: 'Blind Audio-First', icon: EyeOff });
+  if (isDeaf) availableTabs.push({ id: 'DEAF', label: 'Deaf & Captions', icon: EarOff });
   if (isNonSpeaking)
     availableTabs.push({ id: 'NON_SPEAKING', label: 'Non-Speaking AAC', icon: MessageSquare });
 
@@ -23,16 +23,16 @@ export function CombinedDashboard() {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border-2 border-[#2563EB]/40 bg-blue-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#2563EB] text-white">
+      <div className="rounded-3xl border border-[#8057F5]/35 bg-gradient-to-r from-[#3867FF]/10 via-[#8057F5]/10 to-[#25C9E8]/10 p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#3867FF] to-[#8057F5] text-white shadow-md">
             <Layers className="h-6 w-6" aria-hidden="true" />
           </div>
           <div>
-            <p className="text-xs font-extrabold uppercase tracking-wider text-[#2563EB]">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#8057F5]">
               Multi-Accessibility Combined Workspace
             </p>
-            <h2 className="text-lg font-bold">
+            <h2 className="text-lg font-extrabold">
               All Selected Accessibility Capabilities Active Together
             </h2>
           </div>
@@ -44,10 +44,10 @@ export function CombinedDashboard() {
             role="tab"
             aria-selected={focusedTab === 'ALL'}
             onClick={() => setFocusedTab('ALL')}
-            className={`min-h-[40px] rounded-xl px-3.5 py-1.5 text-sm font-bold cursor-pointer ${
+            className={`min-h-[42px] rounded-xl px-4 py-1.5 text-sm font-bold cursor-pointer transition-all ${
               focusedTab === 'ALL'
-                ? 'bg-[#2563EB] text-white'
-                : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)]'
+                ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white shadow-sm'
+                : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[#3867FF]/50'
             }`}
           >
             Unified View
@@ -61,10 +61,10 @@ export function CombinedDashboard() {
                 role="tab"
                 aria-selected={focusedTab === tab.id}
                 onClick={() => setFocusedTab(tab.id)}
-                className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-sm font-bold cursor-pointer ${
+                className={`min-h-[42px] inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-sm font-bold cursor-pointer transition-all ${
                   focusedTab === tab.id
-                    ? 'bg-[#2563EB] text-white'
-                    : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)]'
+                    ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white shadow-sm'
+                    : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[#3867FF]/50'
                 }`}
               >
                 <Icon className="h-4 w-4" aria-hidden="true" />
@@ -78,9 +78,9 @@ export function CombinedDashboard() {
       {focusedTab === 'ALL' && (
         <div className="space-y-8">
           <div className="flex flex-wrap gap-2">
-            {isDeaf && <Badge tone="amber">Visual &amp; Vibration Alerts + STT Active</Badge>}
             {isBlind && <Badge tone="blue">Audio Guidance + AI Camera Warnings Active</Badge>}
-            {isNonSpeaking && <Badge tone="green">TTS + Quick Cards + Picture Board Active</Badge>}
+            {isDeaf && <Badge tone="orange">Visual &amp; Vibration Alerts + STT Active</Badge>}
+            {isNonSpeaking && <Badge tone="teal">TTS + Quick Cards + Picture Board Active</Badge>}
           </div>
           {isBlind && <BlindDashboard />}
           {isNonSpeaking && <NonSpeakingDashboard />}

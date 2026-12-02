@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
+  Activity,
   AlertTriangle,
   Camera,
+  Compass,
   Crosshair,
   MapPin,
   Navigation,
@@ -11,6 +13,7 @@ import {
   Route,
   Search,
   ShieldAlert,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
 import { InteractiveMap } from '../components/map/InteractiveMap';
@@ -19,9 +22,9 @@ import { DeafDashboard } from '../components/experiences/DeafDashboard';
 import { BlindDashboard } from '../components/experiences/BlindDashboard';
 import { NonSpeakingDashboard } from '../components/experiences/NonSpeakingDashboard';
 import { CombinedDashboard } from '../components/experiences/CombinedDashboard';
-import { Badge, Button, Card, Input } from '../components/ui/Primitives';
+import { Badge, Button, Card, EmptyState, Input, Skeleton } from '../components/ui/Primitives';
 import { useAuth } from '../contexts/AuthContext';
-import { useAccessibility } from '../contexts/AccessibilityContext';
+import { useAccessibility, useAccessibilityConfig } from '../contexts/AccessibilityContext';
 import { api } from '../lib/api';
 import { requestBrowserLocation, type GeolocationStatus } from '../lib/geo';
 import { offlineDb, type CachedDestination } from '../lib/offlineDb';
@@ -85,16 +88,54 @@ function StandardDashboardContent() {
 
   return (
     <div className="space-y-6">
+      {/* Live Stats Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card className="space-y-1 border-l-4 border-l-[#3867FF]">
+          <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+            Active Mode
+          </p>
+          <p className="text-lg font-extrabold truncate">{primaryMode.replace(/_/g, ' ')}</p>
+        </Card>
+        <Card className="space-y-1 border-l-4 border-l-[#12BFA5]">
+          <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+            Accessible Places
+          </p>
+          {facilitiesQuery.isLoading ? (
+            <Skeleton className="h-7 w-16" />
+          ) : (
+            <p className="text-2xl font-extrabold">{facilitiesQuery.data?.length ?? 0}</p>
+          )}
+        </Card>
+        <Card className="space-y-1 border-l-4 border-l-[#FF9B54]">
+          <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+            Barrier Reports
+          </p>
+          {reportsQuery.isLoading ? (
+            <Skeleton className="h-7 w-16" />
+          ) : (
+            <p className="text-2xl font-extrabold">{reportsQuery.data?.reports.length ?? 0}</p>
+          )}
+        </Card>
+        <Card className="space-y-1 border-l-4 border-l-[#8057F5]">
+          <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+            GPS Status
+          </p>
+          <p className="text-lg font-extrabold">
+            {geoStatus.state === 'GRANTED' ? 'Active' : geoStatus.state === 'REQUESTING' ? 'Checking...' : 'Standby'}
+          </p>
+        </Card>
+      </div>
+
       <div className="grid lg:grid-cols-3 gap-5">
         <Card className="lg:col-span-2 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
-              <h2 className="text-base font-bold flex items-center gap-2">
-                <Crosshair className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
-                Current Location Status
+              <h2 className="text-base font-extrabold flex items-center gap-2">
+                <Crosshair className="h-5 w-5 text-[#3867FF]" aria-hidden="true" />
+                Current Location &amp; Destination Search
               </h2>
               {geoStatus.state === 'GRANTED' ? (
-                <p className="text-sm text-emerald-700 dark:text-emerald-300 font-medium">
+                <p className="text-sm text-[#0D9488] dark:text-[#5EEAD4] font-semibold">
                   GPS Active: {geoStatus.coords.lat.toFixed(5)},{' '}
                   {geoStatus.coords.lng.toFixed(5)} (&plusmn;
                   {geoStatus.coords.accuracy}m)
@@ -156,19 +197,22 @@ function StandardDashboardContent() {
 
         <Card className="space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold">Accessibility Status</h2>
+            <h2 className="text-base font-extrabold flex items-center gap-2">
+              <Activity className="h-4 w-4 text-[#8057F5]" aria-hidden="true" />
+              Quick Actions
+            </h2>
             <Badge tone="blue">{primaryMode.replace(/_/g, ' ')}</Badge>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {preferences.modes.map((m) => (
-              <Badge key={m} tone="slate">
+              <Badge key={m} tone="purple">
                 {m.replace(/_/g, ' ')}
               </Badge>
             ))}
-            {preferences.avoidStairs && <Badge tone="green">Avoid Stairs</Badge>}
+            {preferences.avoidStairs && <Badge tone="teal">Avoid Stairs</Badge>}
           </div>
 
-          <div className="grid grid-cols-2 gap-2 pt-1">
+          <div className="grid grid-cols-2 gap-2.5 pt-1">
             <Button variant="primary" size="sm" onClick={() => navigate('/vision')}>
               <Camera className="h-4 w-4" aria-hidden="true" />
               AI Vision
@@ -192,9 +236,9 @@ function StandardDashboardContent() {
       <Card className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-bold">Live Surroundings Map</h2>
+            <h2 className="text-base font-extrabold">Live Surroundings Map</h2>
             <p className="text-xs text-[var(--text-secondary)]">
-              Green markers: Accessible facilities &bull; Red/Amber markers: Community barrier reports
+              Teal markers: Accessible facilities &bull; Red/Orange markers: Community barrier reports
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={() => navigate('/facilities')}>
@@ -214,15 +258,17 @@ function StandardDashboardContent() {
       <div className="grid lg:grid-cols-2 gap-6">
         <Card className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold">Recent Destinations</h2>
+            <h2 className="text-base font-extrabold">Recent Destinations</h2>
             <Button variant="ghost" size="sm" onClick={() => navigate('/history')}>
               View History
             </Button>
           </div>
           {recentDestinations.length === 0 ? (
-            <p className="text-sm text-[var(--text-secondary)]">
-              No recent destinations cached on this device yet.
-            </p>
+            <EmptyState
+              icon={Compass}
+              title="No recent destinations yet"
+              description="Plan an accessible route above to cache destinations for quick offline access."
+            />
           ) : (
             <ul className="space-y-2">
               {recentDestinations.map((dest) => (
@@ -234,10 +280,10 @@ function StandardDashboardContent() {
                         `/routes?destLat=${dest.lat}&destLng=${dest.lng}&destLabel=${encodeURIComponent(dest.label)}`
                       )
                     }
-                    className="w-full text-left elevated-card rounded-xl p-3 hover:border-[#2563EB] flex items-center justify-between gap-2 cursor-pointer"
+                    className="w-full text-left elevated-card rounded-xl p-3.5 hover:border-[#3867FF] flex items-center justify-between gap-2 cursor-pointer transition-colors"
                   >
-                    <span className="text-sm font-medium truncate">{dest.label}</span>
-                    <Route className="h-4 w-4 shrink-0 text-[#2563EB]" aria-hidden="true" />
+                    <span className="text-sm font-semibold truncate">{dest.label}</span>
+                    <Route className="h-4 w-4 shrink-0 text-[#3867FF]" aria-hidden="true" />
                   </button>
                 </li>
               ))}
@@ -247,37 +293,45 @@ function StandardDashboardContent() {
 
         <Card className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold">Nearby Accessible Facilities</h2>
+            <h2 className="text-base font-extrabold">Nearby Accessible Facilities</h2>
             <Button variant="ghost" size="sm" onClick={() => navigate('/facilities')}>
               Explore All
             </Button>
           </div>
-          <div className="space-y-2">
-            {(facilitiesQuery.data ?? []).slice(0, 4).map((fac) => (
-              <div
-                key={fac.id}
-                className="elevated-card rounded-xl p-3 flex items-start justify-between gap-3"
-              >
-                <div>
-                  <p className="text-sm font-bold">{fac.name}</p>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    {fac.address} &bull; {fac.category.replace(/_/g, ' ')}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    navigate(
-                      `/routes?destLat=${fac.latitude}&destLng=${fac.longitude}&destLabel=${encodeURIComponent(fac.name)}`
-                    )
-                  }
+          {facilitiesQuery.isLoading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-16 w-full" />
+              <Skeleton className="h-16 w-full" />
+              <Skeleton className="h-16 w-full" />
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {(facilitiesQuery.data ?? []).slice(0, 4).map((fac) => (
+                <div
+                  key={fac.id}
+                  className="elevated-card rounded-xl p-3.5 flex items-start justify-between gap-3"
                 >
-                  Go
-                </Button>
-              </div>
-            ))}
-          </div>
+                  <div>
+                    <p className="text-sm font-bold">{fac.name}</p>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      {fac.address} &bull; {fac.category.replace(/_/g, ' ')}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      navigate(
+                        `/routes?destLat=${fac.latitude}&destLng=${fac.longitude}&destLabel=${encodeURIComponent(fac.name)}`
+                      )
+                    }
+                  >
+                    Go
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
         </Card>
       </div>
     </div>
@@ -287,6 +341,7 @@ function StandardDashboardContent() {
 export function DashboardPage() {
   const { user, loading } = useAuth();
   const { resolvedExperience } = useAccessibility();
+  const config = useAccessibilityConfig();
   const navigate = useNavigate();
 
   if (!loading && user && !user.onboarded) {
@@ -306,19 +361,29 @@ export function DashboardPage() {
       title={`Welcome${user ? `, ${user.fullName.split(' ')[0]}` : ' to NAVIGUIDE AI'}`}
       subtitle={subtitleByExperience[resolvedExperience]}
     >
-      {!user?.onboarded && (
-        <div className="mb-5 rounded-2xl border border-blue-500/40 bg-blue-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-sm">
-            <ShieldAlert className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
-            <span>
-              Want a tailored Deaf, Blind, or Non-Speaking experience? Complete the quick personalization wizard.
-            </span>
-          </div>
-          <Button size="sm" onClick={() => navigate('/onboarding')}>
-            Personalize Experience
+      {/* Profile Personalization Indicator Strip */}
+      <div className="mb-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs sm:text-sm">
+          <Badge tone={resolvedExperience === 'DEAF' ? 'orange' : resolvedExperience === 'BLIND' ? 'blue' : resolvedExperience === 'NON_SPEAKING' ? 'teal' : 'purple'}>
+            {config.summaryLabel}
+          </Badge>
+          <span className="text-[var(--text-secondary)] font-medium">
+            Interface: <strong className="text-[var(--text-primary)]">{config.interfaceMode}</strong>
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {!user?.onboarded && (
+            <Button size="sm" variant="primary" onClick={() => navigate('/onboarding')}>
+              <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+              Personalize Setup
+            </Button>
+          )}
+          <Button size="sm" variant="outline" onClick={() => navigate('/settings')}>
+            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+            Customize Profile
           </Button>
         </div>
-      )}
+      </div>
 
       {resolvedExperience === 'DEAF' && <DeafDashboard />}
       {resolvedExperience === 'BLIND' && <BlindDashboard />}

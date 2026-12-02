@@ -21,6 +21,7 @@ import {
   Badge,
   Button,
   Card,
+  EmptyState,
   FieldLabel,
   Input,
   Select,
@@ -263,10 +264,10 @@ export function SettingsPage() {
     >
       <div className="max-w-3xl space-y-6">
         <form onSubmit={handleSave} className="space-y-6">
-          <Card className="space-y-4">
+          <Card variant="elevated" className="space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold">Account Profile</h2>
-              <Badge tone="blue">{user ? user.role : 'GUEST DEVICE'}</Badge>
+              <h2 className="text-lg font-bold tracking-tight">Account Profile</h2>
+              <Badge tone="purple">{user ? user.role : 'GUEST DEVICE'}</Badge>
             </div>
             {user ? (
               <div className="grid sm:grid-cols-2 gap-4">
@@ -291,10 +292,10 @@ export function SettingsPage() {
           </Card>
 
           {/* Switch Accessibility Experiences */}
-          <Card className="space-y-4">
+          <Card variant="elevated" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-lg font-bold">Selected Accessibility Profile(s)</h2>
+                <h2 className="text-lg font-bold tracking-tight">Selected Accessibility Profile(s)</h2>
                 <p className="text-xs text-[var(--text-secondary)]">
                   Select one or enable multiple disability profiles together. The entire application updates immediately.
                 </p>
@@ -318,10 +319,10 @@ export function SettingsPage() {
                     type="button"
                     onClick={() => toggleMode(m.id)}
                     aria-pressed={active}
-                    className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold cursor-pointer ${
+                    className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
                       active
-                        ? 'border-[#2563EB] bg-[#2563EB] text-white'
-                        : 'surface-card'
+                        ? 'border-transparent brand-gradient-bg text-white shadow-sm'
+                        : 'surface-card hover:border-[#3867FF]/60'
                     }`}
                   >
                     {active && <Check className="h-4 w-4" aria-hidden="true" />}
@@ -548,10 +549,10 @@ export function SettingsPage() {
           </Card>
 
           {/* Manage Camera, Microphone & Location Permissions */}
-          <Card className="space-y-4">
+          <Card variant="elevated" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <ShieldCheck className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
+              <h2 className="text-lg font-bold flex items-center gap-2 tracking-tight">
+                <ShieldCheck className="h-5 w-5 text-[#3867FF]" aria-hidden="true" />
                 Camera, Microphone &amp; Location Permissions
               </h2>
               <Button
@@ -560,18 +561,18 @@ export function SettingsPage() {
                 size="sm"
                 onClick={() => navigate('/emergency')}
               >
-                <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+                <ShieldAlert className="h-4 w-4 text-red-500" aria-hidden="true" />
                 Trusted Contacts
               </Button>
             </div>
             <div className="grid sm:grid-cols-3 gap-3 text-sm">
-              <div className="elevated-card rounded-xl p-3 space-y-2.5">
+              <div className="elevated-card rounded-xl p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold flex items-center gap-1.5">
-                    <Camera className="h-4 w-4" aria-hidden="true" />
+                    <Camera className="h-4 w-4 text-[#8057F5]" aria-hidden="true" />
                     Camera
                   </span>
-                  <Badge tone={perms.camera === 'granted' ? 'green' : perms.camera === 'denied' ? 'red' : 'amber'}>
+                  <Badge tone={perms.camera === 'granted' ? 'teal' : perms.camera === 'denied' ? 'red' : 'orange'}>
                     {perms.camera}
                   </Badge>
                 </div>
@@ -586,13 +587,13 @@ export function SettingsPage() {
                 </Button>
               </div>
 
-              <div className="elevated-card rounded-xl p-3 space-y-2.5">
+              <div className="elevated-card rounded-xl p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold flex items-center gap-1.5">
-                    <Mic className="h-4 w-4" aria-hidden="true" />
+                    <Mic className="h-4 w-4 text-[#25C9E8]" aria-hidden="true" />
                     Microphone
                   </span>
-                  <Badge tone={perms.microphone === 'granted' ? 'green' : perms.microphone === 'denied' ? 'red' : 'amber'}>
+                  <Badge tone={perms.microphone === 'granted' ? 'teal' : perms.microphone === 'denied' ? 'red' : 'orange'}>
                     {perms.microphone}
                   </Badge>
                 </div>
@@ -607,13 +608,13 @@ export function SettingsPage() {
                 </Button>
               </div>
 
-              <div className="elevated-card rounded-xl p-3 space-y-2.5">
+              <div className="elevated-card rounded-xl p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold flex items-center gap-1.5">
-                    <Crosshair className="h-4 w-4" aria-hidden="true" />
+                    <Crosshair className="h-4 w-4 text-[#12BFA5]" aria-hidden="true" />
                     Location (GPS)
                   </span>
-                  <Badge tone={perms.geolocation === 'granted' ? 'green' : perms.geolocation === 'denied' ? 'red' : 'amber'}>
+                  <Badge tone={perms.geolocation === 'granted' ? 'teal' : perms.geolocation === 'denied' ? 'red' : 'orange'}>
                     {perms.geolocation}
                   </Badge>
                 </div>
@@ -635,7 +636,7 @@ export function SettingsPage() {
             )}
           </Card>
 
-          <Card className="flex flex-wrap items-center justify-between gap-3">
+          <Card variant="elevated" className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold">Offline PWA Storage</h3>
               <p className="text-xs text-[var(--text-secondary)]">
@@ -659,7 +660,7 @@ export function SettingsPage() {
           {saveError && (
             <div
               role="alert"
-              className="rounded-xl bg-red-500/15 p-3 text-sm text-red-700 dark:text-red-300"
+              className="rounded-xl bg-red-500/12 border border-red-500/25 p-3 text-sm text-red-700 dark:text-red-300"
             >
               {saveError}
             </div>
@@ -667,7 +668,7 @@ export function SettingsPage() {
           {savedMsg && (
             <div
               role="status"
-              className="rounded-xl bg-emerald-500/15 p-3 text-sm text-emerald-800 dark:text-emerald-200"
+              className="rounded-xl bg-[#12BFA5]/12 border border-[#12BFA5]/30 p-3 text-sm text-emerald-800 dark:text-emerald-200 font-medium"
             >
               {savedMsg}
             </div>
@@ -680,11 +681,11 @@ export function SettingsPage() {
         </form>
 
         {/* Customize Quick Communication Phrases */}
-        <Card className="space-y-4">
+        <Card variant="elevated" className="space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <MessageSquare className="h-5 w-5 text-emerald-600" aria-hidden="true" />
+              <h2 className="text-lg font-bold flex items-center gap-2 tracking-tight">
+                <MessageSquare className="h-5 w-5 text-[#12BFA5]" aria-hidden="true" />
                 Customize Quick Communication Phrases
               </h2>
               <p className="text-xs text-[var(--text-secondary)]">
@@ -713,9 +714,12 @@ export function SettingsPage() {
               </div>
               <div className="space-y-2">
                 {(phrasesQuery.data ?? []).length === 0 ? (
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    No custom personal phrases saved yet. Add one above.
-                  </p>
+                  <EmptyState
+                    className="py-6 px-4"
+                    icon={<MessageSquare className="h-5 w-5" />}
+                    title="No custom personal phrases saved yet"
+                    description="Add a helpful phrase above for one-tap speech and large helper cards."
+                  />
                 ) : (
                   (phrasesQuery.data ?? []).map((p) => (
                     <div
@@ -762,9 +766,9 @@ export function SettingsPage() {
         </Card>
 
         {/* User Feedback Submission */}
-        <Card className="space-y-4">
-          <h2 className="text-lg font-bold flex items-center gap-2">
-            <MessageSquarePlus className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
+        <Card variant="elevated" className="space-y-4">
+          <h2 className="text-lg font-bold flex items-center gap-2 tracking-tight">
+            <MessageSquarePlus className="h-5 w-5 text-[#3867FF]" aria-hidden="true" />
             Share Accessibility Feedback
           </h2>
           <form onSubmit={handleFeedbackSubmit} className="space-y-3">

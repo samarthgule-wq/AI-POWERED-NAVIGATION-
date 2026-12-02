@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { Mic, MicOff, Volume2 } from 'lucide-react';
+import { Mic, MicOff, Sparkles, Volume2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
   isSpeechRecognitionSupported,
@@ -100,9 +100,10 @@ export function VoiceAssistantWidget({
             else navigate(`/routes?q=${encodeURIComponent(cmd.query)}`);
             break;
           case 'UNKNOWN':
-            announce(`Heard: ${cmd.transcript}. Try saying "Navigate to the nearest hospital" or "Find an accessible restroom".`, {
-              speak: true,
-            });
+            announce(
+              `Heard: ${cmd.transcript}. Try saying "Navigate to the nearest hospital" or "Find an accessible restroom".`,
+              { speak: true }
+            );
         }
       },
       onError: (msg) => {
@@ -123,24 +124,29 @@ export function VoiceAssistantWidget({
 
   return (
     <div
-      className="elevated-card rounded-2xl p-3.5 space-y-2"
+      className="elevated-card rounded-2xl p-4 space-y-2.5 border border-[#3867FF]/25"
       role="region"
       aria-label="Voice Assistant Controls"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           <span
             className={`inline-flex h-3 w-3 rounded-full ${
-              listening ? 'bg-red-500 animate-pulse' : speechRecSupported ? 'bg-emerald-500' : 'bg-slate-400'
+              listening
+                ? 'bg-[#FF9B54] animate-pulse'
+                : speechRecSupported
+                  ? 'bg-[#12BFA5]'
+                  : 'bg-slate-400'
             }`}
             aria-hidden="true"
           />
-          <span className="text-sm font-semibold">
+          <Sparkles className="h-4 w-4 text-[#8057F5]" aria-hidden="true" />
+          <span className="text-sm font-bold">
             {listening
-              ? 'Listening for command...'
+              ? 'Listening for voice command...'
               : speechRecSupported
                 ? 'Voice Assistant Ready'
-                : 'Voice Input Unsupported'}
+                : 'Voice Input Unsupported in Browser'}
           </span>
         </div>
 
@@ -178,12 +184,12 @@ export function VoiceAssistantWidget({
       )}
 
       {transcript && (
-        <p className="text-xs font-medium text-blue-600 dark:text-blue-300">
+        <p className="text-xs font-semibold text-[#3867FF] dark:text-[#7FA2FF]">
           Heard: &ldquo;{transcript}&rdquo;
         </p>
       )}
       {error && (
-        <p className="text-xs font-medium text-red-600 dark:text-red-400" role="alert">
+        <p className="text-xs font-semibold text-red-600 dark:text-red-400" role="alert">
           {error}
         </p>
       )}

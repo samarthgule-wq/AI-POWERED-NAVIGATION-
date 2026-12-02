@@ -11,7 +11,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
-import { Badge, Button, Card } from '../components/ui/Primitives';
+import { Badge, Button, Card, EmptyState } from '../components/ui/Primitives';
 import { useAccessibility, useAccessibilityConfig } from '../contexts/AccessibilityContext';
 import { api } from '../lib/api';
 import {
@@ -285,11 +285,13 @@ export function VisionAssistantPage() {
       <div className="space-y-6">
         {/* Uncertainty & Safety Disclosure */}
         <div
-          className="rounded-2xl border border-blue-500/30 bg-blue-500/10 p-4 text-sm flex items-start gap-3"
+          className="rounded-2xl border border-[#3867FF]/30 bg-[#3867FF]/8 p-4 text-sm flex items-start gap-3"
           role="note"
         >
-          <AlertTriangle className="h-5 w-5 text-[#2563EB] shrink-0 mt-0.5" aria-hidden="true" />
-          <div>
+          <div className="h-9 w-9 shrink-0 rounded-xl bg-[#3867FF]/15 text-[#3867FF] flex items-center justify-center">
+            <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div className="text-xs sm:text-sm leading-relaxed">
             <strong>Honest AI Capability Notice ({resolvedExperience} Alert Engine):</strong> Detections show object class, model confidence, and relative frame position (left, center, right). Specialized ground-hazard checks are labeled <code className="font-mono">HEURISTIC_HAZARD</code>, and demo previews are labeled <code className="font-mono">SIMULATED_DEMO</code>. Physical distance in meters is <strong>not</strong> claimed without depth sensors.
           </div>
         </div>
@@ -297,15 +299,15 @@ export function VisionAssistantPage() {
         {latestAlert && (
           <div
             role="alert"
-            className="rounded-2xl border-2 border-amber-500 bg-amber-500/15 p-4 flex flex-wrap items-center justify-between gap-3"
+            className="rounded-2xl border-2 border-[#FF9B54] bg-[#FF9B54]/14 p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm"
           >
             <div>
               <p className="text-base font-extrabold">{latestAlert.title}</p>
-              <p className="text-sm">{latestAlert.message}</p>
+              <p className="text-sm text-[var(--text-secondary)]">{latestAlert.message}</p>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {latestAlert.channels.map((ch) => (
-                <Badge key={ch} tone="blue">
+                <Badge key={ch} tone="purple">
                   {ch} ALERT
                 </Badge>
               ))}
@@ -315,16 +317,19 @@ export function VisionAssistantPage() {
 
         <div className="grid lg:grid-cols-12 gap-6">
           {/* Camera Viewport */}
-          <Card className="lg:col-span-8 space-y-4">
+          <Card variant="elevated" className="lg:col-span-8 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Badge tone={cameraActive ? 'green' : demoMode ? 'amber' : 'slate'}>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={cameraActive ? 'teal' : demoMode ? 'orange' : 'slate'}>
                   {cameraActive
                     ? 'LIVE CAMERA'
                     : demoMode
                       ? 'SIMULATED DEMO MODE — NOT REAL AI PREDICTIONS'
                       : 'CAMERA IDLE'}
                 </Badge>
+                {continuousScan && (cameraActive || demoMode) && (
+                  <Badge tone="cyan">AUTO-SCANNING</Badge>
+                )}
                 <span className="text-xs text-[var(--text-secondary)]">
                   {modelStatus.message}
                 </span>
@@ -353,13 +358,27 @@ export function VisionAssistantPage() {
             {cameraError && (
               <div
                 role="alert"
-                className="rounded-xl bg-amber-500/15 px-4 py-3 text-sm text-amber-800 dark:text-amber-200"
+                className="rounded-xl bg-amber-500/12 border border-amber-500/25 px-4 py-3 text-sm text-amber-800 dark:text-amber-200"
               >
                 {cameraError}
               </div>
             )}
 
-            <div className="relative w-full h-[320px] sm:h-[400px] rounded-2xl overflow-hidden bg-[#0A1628] border border-slate-700 flex items-center justify-center">
+            <div className="relative w-full h-[330px] sm:h-[420px] rounded-2xl overflow-hidden bg-[#101B3D] border border-white/15 flex items-center justify-center shadow-inner">
+              {/* Futuristic HUD corner brackets */}
+              <span className="pointer-events-none absolute top-3 left-3 h-5 w-5 border-t-2 border-l-2 border-[#25C9E8]/80 rounded-tl-md z-10" aria-hidden="true" />
+              <span className="pointer-events-none absolute top-3 right-3 h-5 w-5 border-t-2 border-r-2 border-[#25C9E8]/80 rounded-tr-md z-10" aria-hidden="true" />
+              <span className="pointer-events-none absolute bottom-3 left-3 h-5 w-5 border-b-2 border-l-2 border-[#25C9E8]/80 rounded-bl-md z-10" aria-hidden="true" />
+              <span className="pointer-events-none absolute bottom-3 right-3 h-5 w-5 border-b-2 border-r-2 border-[#25C9E8]/80 rounded-br-md z-10" aria-hidden="true" />
+
+              {/* Animated scan sweep beam while camera/demo is active */}
+              {(cameraActive || demoMode) && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 h-0.5 bg-gradient-to-r from-transparent via-[#25C9E8] to-transparent opacity-80 animate-scan-sweep z-10"
+                />
+              )}
+
               <video
                 ref={videoRef}
                 playsInline
@@ -367,21 +386,23 @@ export function VisionAssistantPage() {
                 className={`h-full w-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
               />
               {demoMode && !cameraActive && (
-                <div className="absolute inset-0 bg-gradient-to-br from-[#0F213E] via-[#172F55] to-[#0A1628] flex flex-col items-center justify-center text-white p-6 text-center">
-                  <Sparkles className="h-10 w-10 text-amber-400 mb-2" aria-hidden="true" />
-                  <p className="font-bold text-amber-300">
+                <div className="absolute inset-0 hero-mesh-bg flex flex-col items-center justify-center text-white p-6 text-center">
+                  <Sparkles className="h-10 w-10 text-[#FF9B54] mb-2" aria-hidden="true" />
+                  <p className="font-bold text-[#FF9B54]">
                     SIMULATED DEMO PREVIEW (NOT LIVE CAMERA AI)
                   </p>
-                  <p className="text-xs text-slate-300 max-w-md mt-1">
+                  <p className="text-xs text-slate-200 max-w-md mt-1">
                     Showing labeled simulated bounding boxes because camera or live inference is in demo mode.
                   </p>
                 </div>
               )}
               {!cameraActive && !demoMode && (
-                <div className="text-center text-slate-300 p-6 space-y-2">
-                  <Camera className="h-10 w-10 mx-auto text-slate-400" aria-hidden="true" />
-                  <p className="text-sm font-medium">
-                    Press &ldquo;Start Camera&rdquo; to scan your surroundings with TensorFlow.js.
+                <div className="text-center text-slate-200 p-6 space-y-3">
+                  <div className="h-14 w-14 mx-auto rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center">
+                    <Camera className="h-7 w-7 text-[#25C9E8]" aria-hidden="true" />
+                  </div>
+                  <p className="text-sm font-medium max-w-sm">
+                    Press &ldquo;Start Camera&rdquo; to scan your surroundings with on-device TensorFlow.js.
                   </p>
                 </div>
               )}
@@ -434,7 +455,7 @@ export function VisionAssistantPage() {
               </Button>
 
               <Button size="md" variant="outline" onClick={enableSimulatedDemo}>
-                <Sparkles className="h-4 w-4" aria-hidden="true" />
+                <Sparkles className="h-4 w-4 text-[#FF9B54]" aria-hidden="true" />
                 Demo Mode (Simulated)
               </Button>
             </div>
@@ -455,36 +476,58 @@ export function VisionAssistantPage() {
 
           {/* Live Detections & History */}
           <div className="lg:col-span-4 space-y-5">
-            <Card className="space-y-3">
-              <h2 className="text-base font-bold">Current Frame Detections</h2>
+            <Card variant="elevated" className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold tracking-tight">Current Frame Detections</h2>
+                <Badge tone="purple">{detections.length} objects</Badge>
+              </div>
               {detections.length === 0 ? (
-                <p className="text-sm text-[var(--text-secondary)]">
-                  No obstacles detected yet. Start the camera or run a scan.
-                </p>
+                <EmptyState
+                  className="py-6 px-4"
+                  icon={<Scan className="h-5 w-5" />}
+                  title="No obstacles detected yet"
+                  description="Start the camera or activate Demo Mode to see live confidence meters."
+                />
               ) : (
-                <ul className="space-y-2">
-                  {detections.map((d) => (
-                    <li
-                      key={d.id}
-                      className="elevated-card rounded-xl p-3 space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <strong className="text-sm capitalize">{d.label}</strong>
-                        <Badge tone={d.source === 'SIMULATED_DEMO' ? 'amber' : 'blue'}>
-                          {Math.round(d.confidence * 100)}% &bull; {d.position}
-                        </Badge>
-                      </div>
-                      <p className="text-xs text-[var(--text-secondary)]">
-                        {d.alertMessage}
-                      </p>
-                    </li>
-                  ))}
+                <ul className="space-y-2.5">
+                  {detections.map((d) => {
+                    const confPct = Math.round(d.confidence * 100);
+                    return (
+                      <li
+                        key={d.id}
+                        className="elevated-card rounded-xl p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <strong className="text-sm capitalize">{d.label}</strong>
+                          <Badge tone={d.source === 'SIMULATED_DEMO' ? 'orange' : 'cyan'}>
+                            {confPct}% &bull; {d.position}
+                          </Badge>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-[var(--border-subtle)] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${
+                              d.source === 'SIMULATED_DEMO'
+                                ? 'bg-[#FF9B54]'
+                                : 'bg-gradient-to-r from-[#3867FF] to-[#25C9E8]'
+                            }`}
+                            style={{ width: `${Math.min(100, Math.max(8, confPct))}%` }}
+                          />
+                        </div>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {d.alertMessage}
+                        </p>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </Card>
 
-            <Card className="space-y-3">
-              <h2 className="text-base font-bold">Detection History</h2>
+            <Card variant="elevated" className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold tracking-tight">Detection History</h2>
+                <Badge tone="blue">{historyQuery.data?.detections?.length ?? 0}</Badge>
+              </div>
               <div className="max-h-72 overflow-y-auto space-y-2">
                 {(historyQuery.data?.detections ?? []).slice(0, 10).map((item) => (
                   <div
@@ -493,7 +536,7 @@ export function VisionAssistantPage() {
                   >
                     <div className="flex items-center justify-between">
                       <strong className="capitalize">{item.label}</strong>
-                      <Badge tone={item.source === 'SIMULATED_DEMO' ? 'amber' : 'green'}>
+                      <Badge tone={item.source === 'SIMULATED_DEMO' ? 'orange' : 'teal'}>
                         {item.source === 'SIMULATED_DEMO' ? 'Simulated' : 'TF.js'}
                       </Badge>
                     </div>
@@ -504,7 +547,7 @@ export function VisionAssistantPage() {
                   </div>
                 ))}
                 {(historyQuery.data?.detections?.length ?? 0) === 0 && (
-                  <p className="text-xs text-[var(--text-secondary)]">
+                  <p className="text-xs text-[var(--text-secondary)] py-3 text-center">
                     No detection events logged yet.
                   </p>
                 )}

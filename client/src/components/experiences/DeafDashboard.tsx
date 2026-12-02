@@ -160,29 +160,27 @@ export function DeafDashboard() {
   return (
     <div className="space-y-6" aria-label="Deaf Visual-First Dashboard">
       {/* Deaf Mode Visual Status Header Strip */}
-      <div className="rounded-2xl border-2 border-amber-500/50 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-500 text-white">
+      <div className="rounded-3xl border-2 border-[#FF9B54]/50 bg-gradient-to-r from-[#FF9B54]/14 via-amber-500/10 to-[#25C9E8]/10 p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#FF9B54] to-[#F59E0B] text-white shadow-md">
             <EarOff className="h-6 w-6" aria-hidden="true" />
           </div>
           <div>
-            <p className="text-xs font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#C2410C] dark:text-[#FDBA74]">
               Deaf &amp; Hard-of-Hearing Visual-First Experience
             </p>
-            <h2 className="text-lg font-bold">
+            <h2 className="text-lg font-extrabold">
               Interactive Map, Visual Navigation, Live Alerts &amp; Speech-to-Text
             </h2>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Badge tone="amber">
-            Visual Alerts: {config.visualAlerts.toUpperCase()}
-          </Badge>
-          <Badge tone={vibrationSupported ? 'green' : 'slate'}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone="orange">Visual Alerts: {config.visualAlerts.toUpperCase()}</Badge>
+          <Badge tone={vibrationSupported ? 'teal' : 'slate'}>
             <Vibrate className="h-3.5 w-3.5" aria-hidden="true" />
             {vibrationSupported ? 'Vibration Ready' : 'Visual Flash Mode'}
           </Badge>
-          <Badge tone={sttListening ? 'green' : 'blue'}>
+          <Badge tone={sttListening ? 'teal' : 'blue'}>
             Captions: {sttListening ? 'LISTENING' : 'STANDBY'}
           </Badge>
           <Button variant="danger" size="sm" onClick={() => navigate('/emergency')}>
@@ -198,12 +196,12 @@ export function DeafDashboard() {
         <Card className="lg:col-span-7 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-base font-bold flex items-center gap-2">
-                <MapPin className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
+              <h3 className="text-base font-extrabold flex items-center gap-2">
+                <MapPin className="h-5 w-5 text-[#3867FF]" aria-hidden="true" />
                 1. Interactive Traffic &amp; Accessibility Map
               </h3>
               <p className="text-xs text-[var(--text-secondary)]">
-                Green: Accessible facilities &bull; Red/Amber: Visual traffic &amp; barrier warnings
+                Teal: Accessible facilities &bull; Red/Orange: Visual traffic &amp; barrier warnings
               </p>
             </div>
             <Button
@@ -227,8 +225,8 @@ export function DeafDashboard() {
         {/* 2. Destination Search & 3. Visual Navigation */}
         <Card className="lg:col-span-5 space-y-4 flex flex-col justify-between">
           <div className="space-y-4">
-            <h3 className="text-base font-bold flex items-center gap-2">
-              <Search className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
+            <h3 className="text-base font-extrabold flex items-center gap-2">
+              <Search className="h-5 w-5 text-[#3867FF]" aria-hidden="true" />
               2. Destination Search &amp; 3. Visual Navigation
             </h3>
 
@@ -245,17 +243,17 @@ export function DeafDashboard() {
               />
               <Button type="submit" size="md">
                 <Route className="h-4 w-4" aria-hidden="true" />
-                Plan Visual Route
+                Visual Route
               </Button>
             </form>
 
             {/* Large Directional Arrow Visual Cue */}
-            <div className="rounded-2xl bg-[#0A1628] text-white p-4 flex items-center gap-4 border border-amber-400/40">
-              <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-[#2563EB]">
+            <div className="rounded-2xl hero-mesh-bg text-white p-4 flex items-center gap-4 border border-[#FF9B54]/45 shadow-md">
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#3867FF] to-[#25C9E8] shadow">
                 <ArrowUpRight className="h-10 w-10" aria-hidden="true" />
               </div>
               <div className="space-y-1">
-                <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-[#FDBA74]">
                   Visual Turn-by-Turn Display
                 </p>
                 <p className="text-base font-extrabold leading-snug">
@@ -265,7 +263,7 @@ export function DeafDashboard() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-2.5">
             <Button variant="primary" size="sm" onClick={() => navigate('/navigate')}>
               <Navigation className="h-4 w-4" aria-hidden="true" />
               Visual Nav
@@ -292,15 +290,15 @@ export function DeafDashboard() {
         <Card className="lg:col-span-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-base font-bold flex items-center gap-2">
-                <AlertTriangle className="h-5 w-5 text-amber-500" aria-hidden="true" />
+              <h3 className="text-base font-extrabold flex items-center gap-2">
+                <AlertTriangle className="h-5 w-5 text-[#FF9B54]" aria-hidden="true" />
                 4. Live Visual &amp; Vibration Alerts
               </h3>
               <p className="text-xs text-[var(--text-secondary)]">
                 Important traffic, obstacle, and navigation alerts trigger prominent visual banners and distinct haptic patterns.
               </p>
             </div>
-            <Badge tone="amber">{alertHistory.length} Logged</Badge>
+            <Badge tone="orange">{alertHistory.length} Logged</Badge>
           </div>
 
           <div className="grid sm:grid-cols-2 gap-2.5">
@@ -309,13 +307,13 @@ export function DeafDashboard() {
                 key={preset.id}
                 type="button"
                 onClick={() => triggerVisualTestAlert(preset)}
-                className="text-left elevated-card rounded-xl p-3 hover:border-amber-500 cursor-pointer space-y-1"
+                className="text-left elevated-card rounded-xl p-3.5 hover:border-[#FF9B54] cursor-pointer space-y-1 transition-colors"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-extrabold uppercase text-amber-600 dark:text-amber-300">
+                  <span className="text-xs font-extrabold uppercase text-[#C2410C] dark:text-[#FDBA74]">
                     {preset.priority}
                   </span>
-                  <span className="text-[11px] text-[var(--text-secondary)]">
+                  <span className="text-[11px] font-medium text-[var(--text-secondary)]">
                     {preset.patternLabel}
                   </span>
                 </div>
@@ -335,7 +333,7 @@ export function DeafDashboard() {
                   className="elevated-card rounded-xl px-3 py-2 text-xs flex items-center justify-between gap-2"
                 >
                   <span className="font-semibold truncate">{a.title}: {a.message}</span>
-                  <Badge tone={a.priority === 'CRITICAL' ? 'red' : 'amber'}>
+                  <Badge tone={a.priority === 'CRITICAL' ? 'red' : 'orange'}>
                     {a.priority}
                   </Badge>
                 </div>
@@ -348,11 +346,11 @@ export function DeafDashboard() {
         <Card className="lg:col-span-6 space-y-3 flex flex-col justify-between">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-base font-bold flex items-center gap-2">
-                <Mic className="h-5 w-5 text-amber-600" aria-hidden="true" />
+              <h3 className="text-base font-extrabold flex items-center gap-2">
+                <Mic className="h-5 w-5 text-[#FF9B54]" aria-hidden="true" />
                 5. Live Speech-to-Text Captions
               </h3>
-              <Badge tone={sttListening ? 'green' : sttSupported ? 'slate' : 'amber'}>
+              <Badge tone={sttListening ? 'teal' : sttSupported ? 'blue' : 'orange'}>
                 {sttListening
                   ? 'Listening Live'
                   : sttSupported
@@ -392,7 +390,7 @@ export function DeafDashboard() {
           </div>
 
           {sttError && (
-            <p role="alert" className="text-xs text-amber-700 dark:text-amber-300 font-medium">
+            <p role="alert" className="text-xs text-amber-700 dark:text-amber-300 font-semibold">
               {sttError}
             </p>
           )}
@@ -419,7 +417,7 @@ export function DeafDashboard() {
               aria-label="Caption language"
               value={sttLang}
               onChange={(e) => setSttLang(e.target.value)}
-              className="!w-auto !min-h-[36px] !py-1.5 text-xs"
+              className="!w-auto !min-h-[38px] !py-1.5 text-xs"
             >
               <option value="en-US">English</option>
               <option value="es-ES">Español</option>
@@ -440,7 +438,6 @@ export function DeafDashboard() {
             </Button>
           </div>
 
-          {/* Fallback manual text-note pad for communication */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -467,7 +464,7 @@ export function DeafDashboard() {
       {/* Nearby Accessible Facilities */}
       <Card className="space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="text-base font-bold">Nearby Accessible Facilities</h3>
+          <h3 className="text-base font-extrabold">Nearby Accessible Facilities</h3>
           <Button variant="ghost" size="sm" onClick={() => navigate('/facilities')}>
             Explore All
           </Button>
@@ -476,7 +473,7 @@ export function DeafDashboard() {
           {(facilitiesQuery.data ?? []).slice(0, 4).map((fac) => (
             <div
               key={fac.id}
-              className="elevated-card rounded-xl p-3 flex flex-col justify-between gap-2"
+              className="elevated-card rounded-xl p-3.5 flex flex-col justify-between gap-2.5"
             >
               <div>
                 <p className="text-sm font-bold">{fac.name}</p>

@@ -26,9 +26,11 @@ import {
   Badge,
   Button,
   Card,
+  EmptyState,
   FieldLabel,
   Input,
   Select,
+  Skeleton,
 } from '../components/ui/Primitives';
 import {
   useAccessibility,
@@ -274,7 +276,22 @@ export function RoutePlannerPage() {
 
         <div className="grid lg:grid-cols-12 gap-6">
           {/* Planning Form */}
-          <Card className={config.isBlind ? 'lg:col-span-12 space-y-4' : 'lg:col-span-5 space-y-4'}>
+          <Card variant="elevated" className={config.isBlind ? 'lg:col-span-12 space-y-5' : 'lg:col-span-5 space-y-5'}>
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
+              <div className="flex items-center gap-2.5">
+                <div className="h-9 w-9 rounded-xl brand-gradient-bg flex items-center justify-center text-white shadow-sm">
+                  <Route className="h-4.5 w-4.5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold tracking-tight">Plan Accessible Trip</h2>
+                  <p className="text-xs text-[var(--text-secondary)]">Safest, Balanced &amp; Fastest paths</p>
+                </div>
+              </div>
+              <Badge tone={config.isBlind ? 'purple' : config.isDeaf ? 'cyan' : config.isNonSpeaking ? 'teal' : 'blue'}>
+                {mode.replace(/_/g, ' ')}
+              </Badge>
+            </div>
+
             <form onSubmit={handlePlanRoutes} className="space-y-4">
               <div>
                 <FieldLabel htmlFor="route-mode">Accessibility Mode</FieldLabel>
@@ -318,11 +335,11 @@ export function RoutePlannerPage() {
                     aria-label="Use current GPS location"
                     title="Use Current GPS"
                   >
-                    <Crosshair className="h-4 w-4" />
+                    <Crosshair className="h-4 w-4 text-[#12BFA5]" />
                   </Button>
                 </div>
                 {locationNotice && (
-                  <p className="text-xs text-amber-700 dark:text-amber-300">
+                  <p className="text-xs rounded-xl bg-amber-500/12 border border-amber-500/25 px-3 py-2 text-amber-700 dark:text-amber-300">
                     {locationNotice} You can also search an address or pick a verified place below.
                   </p>
                 )}
@@ -338,7 +355,7 @@ export function RoutePlannerPage() {
                             setOriginSearchResults([]);
                             if (config.isBlind) announce(`Origin set to ${r.label}`, { speak: true });
                           }}
-                          className="w-full text-left text-xs p-2 rounded-lg hover:bg-blue-500/10 cursor-pointer"
+                          className="w-full text-left text-xs p-2.5 rounded-lg hover:bg-[#3867FF]/10 transition-colors cursor-pointer"
                         >
                           {r.label}
                         </button>
@@ -379,7 +396,7 @@ export function RoutePlannerPage() {
                         )
                       }
                     >
-                      <Maximize2 className="h-4 w-4" />
+                      <Maximize2 className="h-4 w-4 text-[#12BFA5]" />
                     </Button>
                   )}
                 </div>
@@ -397,7 +414,7 @@ export function RoutePlannerPage() {
                               announce(`Destination set to ${r.label}`, { speak: true });
                             }
                           }}
-                          className="w-full text-left text-xs p-2 rounded-lg hover:bg-blue-500/10 cursor-pointer"
+                          className="w-full text-left text-xs p-2.5 rounded-lg hover:bg-[#3867FF]/10 transition-colors cursor-pointer"
                         >
                           {r.label}
                         </button>
@@ -409,7 +426,7 @@ export function RoutePlannerPage() {
                 {/* Quick facility presets (works without interacting with map!) */}
                 {(facilitiesQuery.data?.length ?? 0) > 0 && (
                   <div className="pt-1">
-                    <p className="text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
+                    <p className="text-xs font-semibold text-[var(--text-secondary)] mb-2">
                       Quick Select Verified Accessible Destinations:
                     </p>
                     <div className="flex flex-wrap gap-1.5">
@@ -424,7 +441,7 @@ export function RoutePlannerPage() {
                               announce(`Selected ${f.name}`, { speak: true });
                             }
                           }}
-                          className="text-xs rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 hover:border-[#2563EB] cursor-pointer"
+                          className="text-xs font-medium rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 hover:border-[#3867FF] hover:text-[#3867FF] transition-colors cursor-pointer"
                         >
                           {f.name.split('—')[0].trim()}
                         </button>
@@ -437,7 +454,7 @@ export function RoutePlannerPage() {
               {error && (
                 <div
                   role="alert"
-                  className="rounded-xl bg-red-500/15 px-3.5 py-2.5 text-sm text-red-700 dark:text-red-300"
+                  className="rounded-xl bg-red-500/12 border border-red-500/25 px-3.5 py-2.5 text-sm text-red-700 dark:text-red-300"
                 >
                   {error}
                 </div>
@@ -452,15 +469,15 @@ export function RoutePlannerPage() {
 
           {/* Interactive Map (Optional/Visual-First — never required for Blind users) */}
           {!config.isBlind && (
-            <Card className="lg:col-span-7 space-y-3">
+            <Card variant="elevated" className="lg:col-span-7 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Tip: Click on the map to set origin (if unset) or destination coordinates.
+                  Click anywhere on the map to pin origin (if unset) or destination.
                 </p>
                 <div className="flex items-center gap-2 text-xs">
-                  <Badge tone="green">Safest</Badge>
+                  <Badge tone="teal">Safest</Badge>
                   <Badge tone="blue">Balanced</Badge>
-                  <Badge tone="amber">Fastest</Badge>
+                  <Badge tone="orange">Fastest</Badge>
                 </div>
               </div>
 
@@ -490,17 +507,31 @@ export function RoutePlannerPage() {
                     setDestLabel(`Map Pin (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
                   }
                 }}
-                heightClass="h-[360px] sm:h-[430px]"
+                heightClass="h-[370px] sm:h-[440px]"
               />
             </Card>
           )}
         </div>
 
+        {/* Loading Skeleton during route comparison */}
+        {loadingRoutes && (
+          <div className="grid md:grid-cols-3 gap-4" aria-label="Calculating routes">
+            <Skeleton className="h-56" />
+            <Skeleton className="h-56" />
+            <Skeleton className="h-56" />
+          </div>
+        )}
+
         {/* Route Comparison Cards */}
-        {routes.length > 0 && (
+        {!loadingRoutes && routes.length > 0 ? (
           <section aria-label="Route Comparison Results" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-xl font-bold">Route Comparison</h2>
+              <div>
+                <h2 className="text-xl font-bold tracking-tight">Route Comparison</h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Scored across slope, stairs, tactile crossings, and verified community reports
+                </p>
+              </div>
               {config.spokenAlerts !== 'disabled' && (
                 <Button
                   size="sm"
@@ -528,35 +559,53 @@ export function RoutePlannerPage() {
                 const isSelected = selectedRoute?.id === route.id;
                 const scoreTone =
                   route.accessibilityScore >= 80
-                    ? 'green'
+                    ? 'teal'
                     : route.accessibilityScore >= 60
-                      ? 'amber'
+                      ? 'orange'
                       : 'red';
+                const profileAccent =
+                  route.profile === 'SAFEST'
+                    ? 'from-[#12BFA5] to-[#25C9E8]'
+                    : route.profile === 'BALANCED'
+                      ? 'from-[#3867FF] to-[#8057F5]'
+                      : 'from-[#FF9B54] to-[#f59e0b]';
                 return (
                   <Card
                     key={route.id}
-                    className={`space-y-4 transition-all ${
-                      isSelected ? 'ring-2 ring-[#2563EB] border-[#2563EB]' : ''
+                    variant={isSelected ? 'elevated' : 'default'}
+                    className={`relative overflow-hidden space-y-4 transition-all ${
+                      isSelected ? 'ring-2 ring-[#3867FF] border-[#3867FF]' : 'hover:-translate-y-0.5'
                     }`}
                   >
+                    <div className={`h-1.5 -mx-5 -mt-5 mb-3 bg-gradient-to-r ${profileAccent}`} aria-hidden="true" />
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <Badge tone={route.profile === 'SAFEST' ? 'green' : route.profile === 'BALANCED' ? 'blue' : 'amber'}>
+                        <Badge tone={route.profile === 'SAFEST' ? 'teal' : route.profile === 'BALANCED' ? 'blue' : 'orange'}>
                           {route.profile}
                         </Badge>
-                        <h3 className="text-base font-bold mt-1.5">{route.title}</h3>
+                        <h3 className="text-base font-bold mt-2">{route.title}</h3>
                       </div>
-                      <Badge tone={scoreTone}>Score {route.accessibilityScore}/100</Badge>
+                      <Badge tone={scoreTone}>{route.accessibilityScore}/100</Badge>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 text-sm">
+                    {/* Score progress bar */}
+                    <div className="space-y-1">
+                      <div className="h-1.5 rounded-full bg-[var(--border-subtle)] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full bg-gradient-to-r ${profileAccent}`}
+                          style={{ width: `${Math.min(100, Math.max(8, route.accessibilityScore))}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5 text-sm">
                       <div className="elevated-card rounded-xl p-2.5">
-                        <span className="block text-xs text-[var(--text-secondary)]">Distance</span>
-                        <strong>{formatDistance(route.distanceMeters)}</strong>
+                        <span className="block text-[11px] uppercase tracking-wide text-[var(--text-secondary)]">Distance</span>
+                        <strong className="text-base">{formatDistance(route.distanceMeters)}</strong>
                       </div>
                       <div className="elevated-card rounded-xl p-2.5">
-                        <span className="block text-xs text-[var(--text-secondary)]">Duration</span>
-                        <strong>{formatDuration(route.durationSeconds)}</strong>
+                        <span className="block text-[11px] uppercase tracking-wide text-[var(--text-secondary)]">Duration</span>
+                        <strong className="text-base">{formatDuration(route.durationSeconds)}</strong>
                       </div>
                     </div>
 
@@ -565,12 +614,12 @@ export function RoutePlannerPage() {
                     </p>
 
                     {route.isFallbackEstimate && (
-                      <div className="rounded-xl bg-amber-500/15 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-200">
+                      <div className="rounded-xl bg-amber-500/12 border border-amber-500/25 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-200">
                         Estimated geometry: Live OSRM street graph was unreachable; physical street features may be unknown.
                       </div>
                     )}
 
-                    <div className="flex gap-2">
+                    <div className="flex gap-2 pt-1">
                       <Button
                         type="button"
                         variant={isSelected ? 'secondary' : 'outline'}
@@ -578,7 +627,7 @@ export function RoutePlannerPage() {
                         className="flex-1"
                         onClick={() => setSelectedRouteId(route.id)}
                       >
-                        Inspect
+                        {isSelected ? 'Selected' : 'Inspect'}
                       </Button>
                       <Button
                         type="button"
@@ -596,15 +645,24 @@ export function RoutePlannerPage() {
               })}
             </div>
           </section>
-        )}
+        ) : !loadingRoutes && !routes.length ? (
+          <EmptyState
+            icon={<Route className="h-6 w-6" />}
+            title="Compare accessible paths before you walk"
+            description="Choose a starting point and destination above (or tap one of the verified quick-select places) to score Safest, Balanced, and Fastest routes."
+          />
+        ) : null}
 
         {/* Selected Route Factor Breakdown */}
         {selectedRoute && (
-          <Card className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-bold">
-                Infrastructure Provenance &amp; Scoring Breakdown — {selectedRoute.title}
-              </h2>
+          <Card variant="elevated" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <Badge tone="purple" className="mb-1.5">Factor Provenance</Badge>
+                <h2 className="text-lg font-bold tracking-tight">
+                  Infrastructure &amp; Scoring Breakdown — {selectedRoute.title}
+                </h2>
+              </div>
               <div className="flex flex-wrap gap-2">
                 {config.isNonSpeaking && (
                   <Button
@@ -671,10 +729,10 @@ export function RoutePlannerPage() {
                   source: selectedRoute.factors.crossingsSource,
                 },
               ].map((item) => (
-                <div key={item.label} className="elevated-card rounded-xl p-3 space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs text-[var(--text-secondary)]">{item.label}</span>
-                    <Badge tone={item.source === 'UNKNOWN' ? 'slate' : item.source === 'VERIFIED_REPORT' ? 'green' : 'blue'}>
+                <div key={item.label} className="elevated-card rounded-xl p-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--text-secondary)]">{item.label}</span>
+                    <Badge tone={item.source === 'UNKNOWN' ? 'slate' : item.source === 'VERIFIED_REPORT' ? 'teal' : 'blue'}>
                       {item.source === 'UNKNOWN' ? (
                         <HelpCircle className="h-3 w-3" aria-hidden="true" />
                       ) : (
@@ -683,7 +741,7 @@ export function RoutePlannerPage() {
                       {item.source.replace(/_/g, ' ')}
                     </Badge>
                   </div>
-                  <p className="font-bold">{item.value}</p>
+                  <p className="font-bold text-base">{item.value}</p>
                 </div>
               ))}
             </div>
@@ -720,7 +778,7 @@ export function RoutePlannerPage() {
                 </h3>
                 <div className="flex flex-wrap gap-2">
                   {selectedRoute.availableFacilities.map((f) => (
-                    <Badge key={f.id} tone="green">
+                    <Badge key={f.id} tone="teal">
                       {f.name}
                     </Badge>
                   ))}
@@ -734,9 +792,10 @@ export function RoutePlannerPage() {
           <div
             role="dialog"
             aria-modal="true"
-            className="fixed inset-0 z-50 bg-[#0A1628] text-white p-6 flex flex-col items-center justify-center text-center gap-6"
+            className="fixed inset-0 z-50 hero-mesh-bg text-white p-6 flex flex-col items-center justify-center text-center gap-6"
           >
-            <p className="text-3xl sm:text-5xl font-extrabold max-w-3xl">{commCardText}</p>
+            <Badge tone="cyan">Destination Card</Badge>
+            <p className="text-3xl sm:text-5xl font-extrabold max-w-3xl leading-tight">{commCardText}</p>
             <div className="flex gap-3">
               <Button size="lg" onClick={() => speakText(commCardText)}>
                 <Volume2 className="h-5 w-5" aria-hidden="true" />
@@ -745,7 +804,7 @@ export function RoutePlannerPage() {
               <Button
                 size="lg"
                 variant="outline"
-                className="bg-white/10 text-white border-slate-500"
+                className="bg-white/10 text-white border-white/25 hover:bg-white/20"
                 onClick={() => setCommCardText(null)}
               >
                 <X className="h-5 w-5" aria-hidden="true" />

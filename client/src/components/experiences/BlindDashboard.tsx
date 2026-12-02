@@ -13,7 +13,7 @@ import {
   ShieldAlert,
   Volume2,
 } from 'lucide-react';
-import { Badge, Button, Card, Input } from '../../components/ui/Primitives';
+import { Badge, Button, Card, Input, Skeleton } from '../../components/ui/Primitives';
 import {
   useAccessibility,
   useAccessibilityConfig,
@@ -225,28 +225,30 @@ export function BlindDashboard() {
       <div
         role="region"
         aria-label="Voice Assistant Status"
-        className="rounded-3xl bg-[#0A1628] text-white border-2 border-[#2563EB] p-6 space-y-3"
+        className="rounded-3xl hero-mesh-bg text-white border-2 border-[#3867FF] p-6 sm:p-7 space-y-3 shadow-xl"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <span
               className={`h-4 w-4 rounded-full ${
                 voiceState === 'LISTENING'
-                  ? 'bg-emerald-400 animate-pulse'
+                  ? 'bg-[#12BFA5] animate-pulse'
                   : voiceState === 'SPEAKING'
-                    ? 'bg-amber-400 animate-pulse'
-                    : 'bg-blue-400'
+                    ? 'bg-[#FF9B54] animate-pulse'
+                    : 'bg-[#25C9E8]'
               }`}
               aria-hidden="true"
             />
-            <span className="text-sm font-extrabold uppercase tracking-wider text-blue-200">
+            <span className="text-sm font-extrabold uppercase tracking-wider text-[#A5F3FC]">
               Voice Status: {voiceState}
             </span>
           </div>
-          <Badge tone="blue">Audio-First Screen Reader Mode</Badge>
+          <Badge tone="cyan" className="!bg-white/15 !text-white !border-[#25C9E8]/50">
+            Audio-First Screen Reader Mode
+          </Badge>
         </div>
 
-        <p aria-live="assertive" className="text-xl sm:text-2xl font-bold leading-snug">
+        <p aria-live="assertive" className="text-xl sm:text-2xl font-extrabold leading-snug">
           {liveMessage || lastSpoken}
         </p>
       </div>
@@ -260,9 +262,12 @@ export function BlindDashboard() {
             speakPriority('Opening Accessible Route Planner and Navigation.', true);
             navigate('/routes');
           }}
-          className="min-h-[132px] rounded-3xl bg-[#2563EB] text-white p-6 text-left shadow-lg hover:bg-[#1D4ED8] focus:ring-4 focus:ring-blue-300 cursor-pointer flex flex-col justify-between"
+          className="min-h-[140px] rounded-3xl bg-gradient-to-br from-[#3867FF] to-[#5B4CEB] text-white p-6 text-left shadow-lg hover:brightness-110 transition-all focus:ring-4 focus:ring-[#25C9E8] cursor-pointer flex flex-col justify-between"
         >
-          <Navigation className="h-9 w-9" aria-hidden="true" />
+          <div className="flex items-center justify-between w-full">
+            <Navigation className="h-9 w-9" aria-hidden="true" />
+            <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-extrabold">ACTION 1</span>
+          </div>
           <div>
             <span className="block text-2xl font-extrabold">1. Start Navigation</span>
             <span className="text-sm text-blue-100">
@@ -276,9 +281,12 @@ export function BlindDashboard() {
           type="button"
           onClick={handleVoiceDestinationSearch}
           aria-label="Search Destination using Voice"
-          className="min-h-[132px] rounded-3xl bg-[#1E3A8A] text-white p-6 text-left shadow-lg hover:bg-[#1E40AF] focus:ring-4 focus:ring-blue-300 cursor-pointer flex flex-col justify-between"
+          className="min-h-[140px] rounded-3xl bg-gradient-to-br from-[#101B3D] to-[#27408B] text-white border-2 border-[#25C9E8]/60 p-6 text-left shadow-lg hover:brightness-110 transition-all focus:ring-4 focus:ring-[#25C9E8] cursor-pointer flex flex-col justify-between"
         >
-          <Mic className="h-9 w-9 text-emerald-300" aria-hidden="true" />
+          <div className="flex items-center justify-between w-full">
+            <Mic className="h-9 w-9 text-[#25C9E8]" aria-hidden="true" />
+            <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-extrabold">ACTION 2</span>
+          </div>
           <div>
             <span className="block text-2xl font-extrabold">
               {voiceState === 'LISTENING'
@@ -298,12 +306,15 @@ export function BlindDashboard() {
             speakPriority('Opening AI Camera Obstacle Detection. Grant camera permission when prompted.', true);
             navigate('/vision?autostart=1');
           }}
-          className="min-h-[132px] rounded-3xl bg-[#0F213E] text-white p-6 text-left shadow-lg hover:bg-[#17315A] focus:ring-4 focus:ring-blue-400 cursor-pointer flex flex-col justify-between"
+          className="min-h-[140px] rounded-3xl bg-gradient-to-br from-[#1E1B4B] to-[#6B54F7] text-white p-6 text-left shadow-lg hover:brightness-110 transition-all focus:ring-4 focus:ring-[#25C9E8] cursor-pointer flex flex-col justify-between"
         >
-          <Camera className="h-9 w-9 text-blue-300" aria-hidden="true" />
+          <div className="flex items-center justify-between w-full">
+            <Camera className="h-9 w-9 text-[#A5F3FC]" aria-hidden="true" />
+            <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-extrabold">ACTION 3</span>
+          </div>
           <div>
             <span className="block text-2xl font-extrabold">3. Start AI Camera</span>
-            <span className="text-sm text-slate-300">
+            <span className="text-sm text-slate-200">
               Spoken obstacle &amp; stairs warnings with direction cues
             </span>
           </div>
@@ -313,9 +324,12 @@ export function BlindDashboard() {
         <button
           type="button"
           onClick={handleDescribeSurroundings}
-          className="min-h-[132px] rounded-3xl border-2 border-[#2563EB] bg-[var(--bg-surface)] p-6 text-left hover:bg-blue-500/10 cursor-pointer flex flex-col justify-between"
+          className="min-h-[140px] rounded-3xl border-2 border-[#3867FF] bg-[var(--bg-surface)] p-6 text-left shadow-sm hover:bg-[var(--bg-elevated)] transition-all focus:ring-4 focus:ring-[#3867FF]/40 cursor-pointer flex flex-col justify-between"
         >
-          <Ear className="h-9 w-9 text-[#2563EB]" aria-hidden="true" />
+          <div className="flex items-center justify-between w-full">
+            <Ear className="h-9 w-9 text-[#3867FF]" aria-hidden="true" />
+            <Badge tone="blue">ACTION 4</Badge>
+          </div>
           <div>
             <span className="block text-2xl font-extrabold">4. Describe Surroundings</span>
             <span className="text-sm text-[var(--text-secondary)]">
@@ -334,9 +348,12 @@ export function BlindDashboard() {
             speakPriority('Opening Emergency Assistance.', true);
             navigate('/emergency');
           }}
-          className="min-h-[132px] rounded-3xl bg-red-600 text-white p-6 text-left shadow-lg hover:bg-red-700 focus:ring-4 focus:ring-red-300 cursor-pointer flex flex-col justify-between"
+          className="min-h-[140px] rounded-3xl bg-gradient-to-br from-[#DC2626] to-[#E11D48] text-white p-6 text-left shadow-lg hover:brightness-110 transition-all focus:ring-4 focus:ring-red-300 cursor-pointer flex flex-col justify-between"
         >
-          <ShieldAlert className="h-9 w-9" aria-hidden="true" />
+          <div className="flex items-center justify-between w-full">
+            <ShieldAlert className="h-9 w-9" aria-hidden="true" />
+            <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-extrabold">ACTION 5</span>
+          </div>
           <div>
             <span className="block text-2xl font-extrabold">5. Emergency Assistance</span>
             <span className="text-sm text-red-100">
@@ -349,9 +366,12 @@ export function BlindDashboard() {
         <button
           type="button"
           onClick={() => speakPriority(lastSpoken, true)}
-          className="min-h-[132px] rounded-3xl border-2 border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 text-left hover:bg-[var(--bg-elevated)] cursor-pointer flex flex-col justify-between"
+          className="min-h-[140px] rounded-3xl border-2 border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 text-left shadow-sm hover:border-[#8057F5] hover:bg-[var(--bg-elevated)] transition-all focus:ring-4 focus:ring-[#8057F5]/40 cursor-pointer flex flex-col justify-between"
         >
-          <RotateCcw className="h-9 w-9 text-[#2563EB]" aria-hidden="true" />
+          <div className="flex items-center justify-between w-full">
+            <RotateCcw className="h-9 w-9 text-[#8057F5]" aria-hidden="true" />
+            <Badge tone="purple">ACTION 6</Badge>
+          </div>
           <div>
             <span className="block text-2xl font-extrabold">6. Repeat Last Instruction</span>
             <span className="text-sm text-[var(--text-secondary)]">
@@ -432,7 +452,7 @@ export function BlindDashboard() {
       <div className="grid md:grid-cols-2 gap-5">
         <Card className="space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-lg font-bold">Nearby Accessible Facilities (Audio List)</h3>
+            <h3 className="text-lg font-extrabold">Nearby Accessible Facilities (Audio List)</h3>
             <Button
               size="sm"
               variant="outline"
@@ -448,39 +468,46 @@ export function BlindDashboard() {
               Read List
             </Button>
           </div>
-          <ul className="space-y-2.5">
-            {facilities.slice(0, 4).map((f) => (
-              <li
-                key={f.id}
-                className="elevated-card rounded-xl p-3.5 flex items-center justify-between gap-3"
-              >
-                <div>
-                  <p className="font-bold text-base">{f.name}</p>
-                  <p className="text-sm text-[var(--text-secondary)]">
-                    {f.category.replace(/_/g, ' ')} &bull; {f.address}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  aria-label={`Navigate to ${f.name}`}
-                  onClick={() => {
-                    speakPriority(`Planning route to ${f.name}.`, true);
-                    navigate(
-                      `/routes?destLat=${f.latitude}&destLng=${f.longitude}&destLabel=${encodeURIComponent(f.name)}`
-                    );
-                  }}
+          {facilitiesQuery.isLoading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-16 w-full" />
+              <Skeleton className="h-16 w-full" />
+            </div>
+          ) : (
+            <ul className="space-y-2.5">
+              {facilities.slice(0, 4).map((f) => (
+                <li
+                  key={f.id}
+                  className="elevated-card rounded-xl p-3.5 flex items-center justify-between gap-3"
                 >
-                  Navigate
-                </Button>
-              </li>
-            ))}
-          </ul>
+                  <div>
+                    <p className="font-bold text-base">{f.name}</p>
+                    <p className="text-sm text-[var(--text-secondary)]">
+                      {f.category.replace(/_/g, ' ')} &bull; {f.address}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    aria-label={`Navigate to ${f.name}`}
+                    onClick={() => {
+                      speakPriority(`Planning route to ${f.name}.`, true);
+                      navigate(
+                        `/routes?destLat=${f.latitude}&destLng=${f.longitude}&destLabel=${encodeURIComponent(f.name)}`
+                      );
+                    }}
+                  >
+                    Navigate
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
 
         <Card className="space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-lg font-bold flex items-center gap-2">
-              <History className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
+            <h3 className="text-lg font-extrabold flex items-center gap-2">
+              <History className="h-5 w-5 text-[#3867FF]" aria-hidden="true" />
               Voice Navigation History
             </h3>
             <Button

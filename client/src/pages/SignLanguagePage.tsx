@@ -111,19 +111,25 @@ function SignIllustration({ cue, word }: { cue: string; word: string }) {
   return (
     <svg
       viewBox="0 0 220 110"
-      className="w-full h-28 rounded-xl bg-[#0A1628] border border-slate-700"
+      className="w-full h-28 rounded-xl border border-white/15 shadow-inner"
       role="img"
       aria-label={`Illustrated sign diagram for ${word}`}
     >
-      <rect width="220" height="110" rx="12" fill="#0F213E" />
-      <circle cx="54" cy="55" r="24" fill="#2563EB" fillOpacity="0.25" stroke="#60A5FA" strokeWidth="2" />
+      <defs>
+        <linearGradient id={`signBg-${word}`} x1="0" y1="0" x2="220" y2="110" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#101B3D" />
+          <stop offset="100%" stopColor="#1a2961" />
+        </linearGradient>
+      </defs>
+      <rect width="220" height="110" rx="12" fill={`url(#signBg-${word})`} />
+      <circle cx="54" cy="55" r="24" fill="#3867FF" fillOpacity="0.28" stroke="#25C9E8" strokeWidth="2" />
       <path
         d="M44 62 V44 M50 62 V38 M56 62 V38 M62 62 V42 M40 54 L44 48"
         stroke="#FFFFFF"
         strokeWidth="3"
         strokeLinecap="round"
       />
-      <text x="95" y="48" fill="#93C5FD" fontSize="11" fontWeight="700">
+      <text x="95" y="48" fill="#25C9E8" fontSize="11" fontWeight="700">
         {word}
       </text>
       <text x="95" y="68" fill="#F8FAFC" fontSize="12" fontWeight="600">
@@ -194,7 +200,7 @@ export function SignLanguagePage() {
               </Button>
             ))}
           </div>
-          <Badge tone="amber">
+          <Badge tone="cyan">
             <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
             {visibleSigns.length} Illustrated Signs
           </Badge>
@@ -203,17 +209,17 @@ export function SignLanguagePage() {
         {/* Illustrated Sign Cards */}
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {visibleSigns.map((sign) => (
-            <Card key={sign.id} className="space-y-3 flex flex-col justify-between">
+            <Card key={sign.id} variant="elevated" className="space-y-3 flex flex-col justify-between hover:-translate-y-0.5 transition-all">
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-lg font-extrabold">{sign.word}</h2>
+                  <h2 className="text-lg font-extrabold tracking-tight">{sign.word}</h2>
                   <Badge
                     tone={
                       sign.category === 'EMERGENCY'
                         ? 'red'
                         : sign.category === 'NAVIGATION'
                           ? 'blue'
-                          : 'green'
+                          : 'teal'
                     }
                   >
                     {sign.category}
@@ -234,15 +240,17 @@ export function SignLanguagePage() {
         </div>
 
         {/* Future-Ready Sign Recognition Module (Honest Disclosure) */}
-        <Card className="space-y-4 border-2 border-blue-500/30">
+        <Card variant="elevated" className="space-y-4 border-2 border-[#3867FF]/30">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <Hand className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
-                <h2 className="text-lg font-bold">
+                <div className="h-8 w-8 rounded-xl bg-[#3867FF]/12 text-[#3867FF] flex items-center justify-center">
+                  <Hand className="h-4.5 w-4.5" aria-hidden="true" />
+                </div>
+                <h2 className="text-lg font-bold tracking-tight">
                   Camera Sign-Language Practice &amp; Recognition Slot
                 </h2>
-                <Badge tone="amber">Model Integration Slot</Badge>
+                <Badge tone="orange">Model Integration Slot</Badge>
               </div>
               <p className="text-sm text-[var(--text-secondary)]">
                 Practice signing in front of your camera or connect a dedicated trained sign-language ONNX/TensorFlow model.

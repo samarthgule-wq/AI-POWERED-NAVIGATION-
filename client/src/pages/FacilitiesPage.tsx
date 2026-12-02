@@ -17,9 +17,11 @@ import {
   Badge,
   Button,
   Card,
+  EmptyState,
   FieldLabel,
   Input,
   Select,
+  Skeleton,
   Textarea,
 } from '../components/ui/Primitives';
 import { useAuth } from '../contexts/AuthContext';
@@ -181,7 +183,7 @@ export function FacilitiesPage() {
       subtitle="Explore verified ramps, elevators, step-free entrances, restrooms, hospitals, and transit stations."
     >
       <div className="space-y-6">
-        <Card className="space-y-4">
+        <Card variant="elevated" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-2">
               <Button
@@ -230,7 +232,7 @@ export function FacilitiesPage() {
                 </Button>
               )}
               <Button size="sm" variant="outline" onClick={handleFetchOsmNearby}>
-                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                <RefreshCw className="h-4 w-4 text-[#25C9E8]" aria-hidden="true" />
                 Sync OSM Nearby
               </Button>
               <Button
@@ -245,17 +247,22 @@ export function FacilitiesPage() {
           </div>
 
           {osmNote && (
-            <p className="text-xs text-[var(--text-secondary)]">{osmNote}</p>
+            <p className="text-xs font-medium rounded-xl bg-[#25C9E8]/10 border border-[#25C9E8]/25 px-3 py-2 text-[var(--text-secondary)]">
+              {osmNote}
+            </p>
           )}
 
           {showAddForm && (
             <form
               onSubmit={handleCreateFacility}
-              className="elevated-card rounded-2xl p-4 space-y-4"
+              className="elevated-card rounded-2xl p-5 space-y-4 border border-[#3867FF]/30"
             >
-              <h2 className="text-base font-bold">Submit Community Accessibility Facility</h2>
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold tracking-tight">Submit Community Accessibility Facility</h2>
+                <Badge tone="teal">Community Contribution</Badge>
+              </div>
               {!user && (
-                <p className="text-xs text-amber-700 dark:text-amber-300">
+                <p className="text-xs rounded-xl bg-amber-500/12 border border-amber-500/25 px-3 py-2 text-amber-700 dark:text-amber-300">
                   Please sign in first to submit a new facility to the community directory.
                 </p>
               )}
@@ -356,28 +363,40 @@ export function FacilitiesPage() {
           )}
         </Card>
 
+        {facilitiesQuery.isLoading ? (
+          <div className="grid md:grid-cols-2 gap-4">
+            <Skeleton className="h-44" />
+            <Skeleton className="h-44" />
+          </div>
+        ) : combinedFacilities.length === 0 ? (
+          <EmptyState
+            icon={<MapPin className="h-6 w-6" />}
+            title="No facilities match this filter"
+            description="Switch categories above, tap Sync OSM Nearby, or add a verified accessible facility."
+          />
+        ) : (
         <div className="grid md:grid-cols-2 gap-4">
           {combinedFacilities.map((fac) => (
-            <Card key={fac.id} className="space-y-3">
+            <Card key={fac.id} variant="elevated" className="space-y-3 hover:-translate-y-0.5 transition-all">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                  <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
                     <Badge tone="blue">{fac.category.replace(/_/g, ' ')}</Badge>
                     <Badge
                       tone={
                         fac.verificationStatus === 'VERIFIED'
-                          ? 'green'
+                          ? 'teal'
                           : fac.verificationStatus === 'PENDING'
-                            ? 'amber'
+                            ? 'orange'
                             : 'slate'
                       }
                     >
                       {fac.verificationStatus} &bull; {fac.source}
                     </Badge>
                   </div>
-                  <h3 className="text-base font-bold">{fac.name}</h3>
+                  <h3 className="text-base font-bold tracking-tight">{fac.name}</h3>
                   <p className="text-xs text-[var(--text-secondary)] flex items-center gap-1 mt-0.5">
-                    <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                    <MapPin className="h-3.5 w-3.5 text-[#3867FF]" aria-hidden="true" />
                     {fac.address}
                   </p>
                 </div>
@@ -393,7 +412,7 @@ export function FacilitiesPage() {
                         )
                       }
                     >
-                      <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                      <MessageSquare className="h-4 w-4 text-[#12BFA5]" aria-hidden="true" />
                       Ask
                     </Button>
                   )}
@@ -419,9 +438,9 @@ export function FacilitiesPage() {
                 <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
                   <p className="text-xs font-bold">Community Reviews ({fac.reviews.length})</p>
                   {fac.reviews.slice(0, 2).map((rev) => (
-                    <div key={rev.id} className="elevated-card rounded-xl p-2 text-xs">
+                    <div key={rev.id} className="elevated-card rounded-xl p-2.5 text-xs">
                       <span className="font-semibold">{rev.authorName}</span> &bull;{' '}
-                      <span className="text-amber-600">{rev.rating}/5 ★</span>: {rev.comment}
+                      <span className="text-[#FF9B54] font-bold">{rev.rating}/5 ★</span>: {rev.comment}
                     </div>
                   ))}
                 </div>
@@ -468,7 +487,7 @@ export function FacilitiesPage() {
                       variant="ghost"
                       onClick={() => setReviewingId(fac.id)}
                     >
-                      <Star className="h-4 w-4" aria-hidden="true" />
+                      <Star className="h-4 w-4 text-[#FF9B54]" aria-hidden="true" />
                       Write Review
                     </Button>
                   )}
@@ -477,14 +496,16 @@ export function FacilitiesPage() {
             </Card>
           ))}
         </div>
+        )}
 
         {askCardText && (
           <div
             role="dialog"
             aria-modal="true"
-            className="fixed inset-0 z-50 bg-[#0A1628] text-white p-6 flex flex-col items-center justify-center text-center gap-6"
+            className="fixed inset-0 z-50 hero-mesh-bg text-white p-6 flex flex-col items-center justify-center text-center gap-6"
           >
-            <p className="text-3xl sm:text-5xl font-extrabold max-w-3xl">{askCardText}</p>
+            <Badge tone="cyan">Helper Request Card</Badge>
+            <p className="text-3xl sm:text-5xl font-extrabold max-w-3xl leading-tight">{askCardText}</p>
             <div className="flex gap-3">
               <Button size="lg" onClick={() => speakText(askCardText)}>
                 Speak Aloud
@@ -492,7 +513,7 @@ export function FacilitiesPage() {
               <Button
                 size="lg"
                 variant="outline"
-                className="bg-white/10 text-white border-slate-500"
+                className="bg-white/10 text-white border-white/25 hover:bg-white/20"
                 onClick={() => setAskCardText(null)}
               >
                 Close

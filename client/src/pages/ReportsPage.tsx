@@ -14,9 +14,11 @@ import {
   Badge,
   Button,
   Card,
+  EmptyState,
   FieldLabel,
   Input,
   Select,
+  Skeleton,
   Textarea,
 } from '../components/ui/Primitives';
 import {
@@ -156,7 +158,7 @@ export function ReportsPage() {
     >
       <div className="space-y-6">
         {pendingReportsCount > 0 && (
-          <Card className="flex flex-wrap items-center justify-between gap-3 border-amber-500/40 bg-amber-500/10">
+          <Card variant="elevated" className="flex flex-wrap items-center justify-between gap-3 border-[#FF9B54]/45 bg-[#FF9B54]/10">
             <p className="text-sm font-medium">
               {pendingReportsCount} report(s) queued offline in IndexedDB.
             </p>
@@ -177,8 +179,11 @@ export function ReportsPage() {
         )}
 
         <div className="grid lg:grid-cols-12 gap-6">
-          <Card className="lg:col-span-5 space-y-4">
-            <h2 className="text-lg font-bold">Submit Accessibility Report</h2>
+          <Card variant="elevated" className="lg:col-span-5 space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
+              <h2 className="text-lg font-bold tracking-tight">Submit Accessibility Report</h2>
+              <Badge tone="orange">Community Alert</Badge>
+            </div>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <FieldLabel htmlFor="rep-cat">Barrier Category</FieldLabel>
@@ -284,9 +289,9 @@ export function ReportsPage() {
             </form>
           </Card>
 
-          <Card className="lg:col-span-7 space-y-4">
+          <Card variant="elevated" className="lg:col-span-7 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-bold">Reported Barriers Map</h2>
+              <h2 className="text-base font-bold tracking-tight">Reported Barriers Map</h2>
               <Select
                 aria-label="Filter reports by verification status"
                 value={statusFilter}
@@ -314,47 +319,61 @@ export function ReportsPage() {
             )}
 
             <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
-              {(reportsQuery.data?.reports ?? []).map((rep) => (
-                <div key={rep.id} className="elevated-card rounded-xl p-3.5 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <strong className="text-sm">
-                      {rep.category.replace(/_/g, ' ')}
-                    </strong>
-                    <Badge
-                      tone={
-                        rep.verificationStatus === 'VERIFIED'
-                          ? 'red'
-                          : rep.verificationStatus === 'RESOLVED'
-                            ? 'green'
-                            : rep.verificationStatus === 'PENDING'
-                              ? 'amber'
-                              : 'slate'
-                      }
-                    >
-                      {rep.verificationStatus}
-                    </Badge>
-                  </div>
-                  <p className="text-sm text-[var(--text-secondary)]">{rep.description}</p>
-                  {rep.photos[0] && (
-                    <img
-                      src={rep.photos[0].dataUrl}
-                      alt="Reported barrier"
-                      className="max-h-36 rounded-lg border border-[var(--border-subtle)]"
-                    />
-                  )}
-                  <div className="text-xs text-[var(--text-secondary)] flex flex-wrap justify-between gap-2">
-                    <span>
-                      {rep.address || `${rep.latitude.toFixed(4)}, ${rep.longitude.toFixed(4)}`}
-                    </span>
-                    <span>{new Date(rep.createdAt).toLocaleString()}</span>
-                  </div>
-                  {rep.adminNote && (
-                    <p className="text-xs font-medium text-blue-600 dark:text-blue-300">
-                      Admin note: {rep.adminNote}
-                    </p>
-                  )}
+              {reportsQuery.isLoading ? (
+                <div className="space-y-2">
+                  <Skeleton className="h-24" />
+                  <Skeleton className="h-24" />
                 </div>
-              ))}
+              ) : (reportsQuery.data?.reports ?? []).length === 0 ? (
+                <EmptyState
+                  className="py-6 px-4"
+                  icon={<Camera className="h-5 w-5" />}
+                  title="No reports in this status filter"
+                  description="Switch status filters above or submit a barrier report using the form."
+                />
+              ) : (
+                (reportsQuery.data?.reports ?? []).map((rep) => (
+                  <div key={rep.id} className="elevated-card rounded-xl p-3.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <strong className="text-sm">
+                        {rep.category.replace(/_/g, ' ')}
+                      </strong>
+                      <Badge
+                        tone={
+                          rep.verificationStatus === 'VERIFIED'
+                            ? 'red'
+                            : rep.verificationStatus === 'RESOLVED'
+                              ? 'teal'
+                              : rep.verificationStatus === 'PENDING'
+                                ? 'orange'
+                                : 'slate'
+                        }
+                      >
+                        {rep.verificationStatus}
+                      </Badge>
+                    </div>
+                    <p className="text-sm text-[var(--text-secondary)]">{rep.description}</p>
+                    {rep.photos[0] && (
+                      <img
+                        src={rep.photos[0].dataUrl}
+                        alt="Reported barrier"
+                        className="max-h-36 rounded-lg border border-[var(--border-subtle)]"
+                      />
+                    )}
+                    <div className="text-xs text-[var(--text-secondary)] flex flex-wrap justify-between gap-2">
+                      <span>
+                        {rep.address || `${rep.latitude.toFixed(4)}, ${rep.longitude.toFixed(4)}`}
+                      </span>
+                      <span>{new Date(rep.createdAt).toLocaleString()}</span>
+                    </div>
+                    {rep.adminNote && (
+                      <p className="text-xs font-medium text-[#3867FF]">
+                        Admin note: {rep.adminNote}
+                      </p>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           </Card>
         </div>

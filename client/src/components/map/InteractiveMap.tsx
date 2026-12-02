@@ -16,20 +16,20 @@ import type {
   ScoredRouteOption,
 } from '../../types';
 
-function createDivIcon(color: string, label: string, size = 28) {
+function createDivIcon(gradient: string, label: string, size = 30) {
   return L.divIcon({
     className: 'naviguide-map-pin',
-    html: `<div style="width:${size}px;height:${size}px;border-radius:9999px;background:${color};border:3px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:700;">${label}</div>`,
+    html: `<div style="width:${size}px;height:${size}px;border-radius:9999px;background:${gradient};border:3px solid #ffffff;box-shadow:0 4px 12px rgba(16,27,61,0.38);display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:800;font-family:Inter,sans-serif;">${label}</div>`,
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
   });
 }
 
-const userIcon = createDivIcon('#2563EB', 'You', 32);
-const destIcon = createDivIcon('#0F213E', 'Dst', 30);
-const facilityIcon = createDivIcon('#059669', 'A', 26);
-const reportVerifiedIcon = createDivIcon('#DC2626', '!', 26);
-const reportPendingIcon = createDivIcon('#D97706', '?', 24);
+const userIcon = createDivIcon('linear-gradient(135deg,#3867FF,#25C9E8)', 'You', 34);
+const destIcon = createDivIcon('linear-gradient(135deg,#101B3D,#8057F5)', 'Dst', 32);
+const facilityIcon = createDivIcon('linear-gradient(135deg,#12BFA5,#059669)', 'A', 28);
+const reportVerifiedIcon = createDivIcon('linear-gradient(135deg,#DC2626,#E11D48)', '!', 28);
+const reportPendingIcon = createDivIcon('linear-gradient(135deg,#FF9B54,#D97706)', '?', 26);
 
 function MapCenterUpdater({ center, zoom }: { center: [number, number]; zoom: number }) {
   const map = useMap();
@@ -85,7 +85,7 @@ export function InteractiveMap({
 }: InteractiveMapProps) {
   return (
     <div
-      className={`relative w-full overflow-hidden rounded-2xl border border-[var(--border-subtle)] ${heightClass}`}
+      className={`relative w-full overflow-hidden rounded-2xl border border-[var(--border-subtle)] shadow-inner ${heightClass}`}
       role="region"
       aria-label={ariaLabel}
     >
@@ -107,7 +107,7 @@ export function InteractiveMap({
             <Circle
               center={userLocation}
               radius={35}
-              pathOptions={{ color: '#2563EB', fillColor: '#3B82F6', fillOpacity: 0.18 }}
+              pathOptions={{ color: '#3867FF', fillColor: '#25C9E8', fillOpacity: 0.22 }}
             />
             <Marker position={userLocation} icon={userIcon}>
               <Popup>
@@ -130,13 +130,15 @@ export function InteractiveMap({
         )}
 
         {routes.map((route) => {
-          const isSelected = selectedRouteId ? route.id === selectedRouteId : route.profile === 'SAFEST';
+          const isSelected = selectedRouteId
+            ? route.id === selectedRouteId
+            : route.profile === 'SAFEST';
           const color =
             route.profile === 'SAFEST'
-              ? '#059669'
+              ? '#12BFA5'
               : route.profile === 'BALANCED'
-                ? '#2563EB'
-                : '#D97706';
+                ? '#3867FF'
+                : '#FF9B54';
           return (
             <Polyline
               key={route.id}
@@ -144,7 +146,7 @@ export function InteractiveMap({
               pathOptions={{
                 color,
                 weight: isSelected ? 6 : 4,
-                opacity: isSelected ? 0.95 : 0.45,
+                opacity: isSelected ? 0.96 : 0.45,
                 dashArray: route.isFallbackEstimate ? '8 8' : undefined,
               }}
               eventHandlers={{
@@ -180,7 +182,11 @@ export function InteractiveMap({
         ))}
 
         {reports
-          .filter((r) => r.verificationStatus !== 'RESOLVED' && r.verificationStatus !== 'REJECTED')
+          .filter(
+            (r) =>
+              r.verificationStatus !== 'RESOLVED' &&
+              r.verificationStatus !== 'REJECTED'
+          )
           .map((rep) => (
             <Marker
               key={rep.id}
@@ -205,6 +211,22 @@ export function InteractiveMap({
             </Marker>
           ))}
       </MapContainer>
+
+      {/* Subtle Floating Map Legend Pill */}
+      <div className="pointer-events-none absolute bottom-3 left-3 z-[400] hidden sm:flex items-center gap-2 rounded-xl bg-[#101B3D]/88 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur-md border border-white/15 shadow">
+        <span className="inline-flex items-center gap-1">
+          <span className="h-2.5 w-2.5 rounded-full bg-[#12BFA5]" aria-hidden="true" />
+          Accessible
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="h-2.5 w-2.5 rounded-full bg-[#3867FF]" aria-hidden="true" />
+          You
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="h-2.5 w-2.5 rounded-full bg-[#DC2626]" aria-hidden="true" />
+          Barrier
+        </span>
+      </div>
     </div>
   );
 }
