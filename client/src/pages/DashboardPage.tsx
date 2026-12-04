@@ -10,7 +10,6 @@ import {
   PhoneCall,
   Route,
   Search,
-  ShieldAlert,
   SlidersHorizontal,
 } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
@@ -373,17 +372,9 @@ export function DashboardPage() {
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {(!user?.onboarded || user?.preferences.onboardingStatus === 'SKIPPED') && (
-            <Button size="sm" variant="primary" onClick={() => navigate('/onboarding')}>
-              <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-              {user?.preferences.onboardingStatus === 'SKIPPED'
-                ? 'Choose Accessibility Profile'
-                : 'Personalize Setup'}
-            </Button>
-          )}
           <Button size="sm" variant="outline" onClick={() => navigate('/settings')}>
             <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-            Customize Profile
+            Manage Preferences
           </Button>
         </div>
       </div>

@@ -19,13 +19,55 @@ import { useAccessibility } from '../contexts/AccessibilityContext';
 import { NaviGuideLogo } from '../components/brand/NaviGuideLogo';
 import { Badge, Button, Card, FieldLabel, Input } from '../components/ui/Primitives';
 
+const REGISTRATION_PROFILES: Array<{
+  id: AccessibilityMode;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'BLIND',
+    label: 'Blind / Low Vision',
+    description: 'Audio-first guidance, voice search & spoken obstacle alerts.',
+  },
+  {
+    id: 'DEAF',
+    label: 'Deaf / Hard of Hearing',
+    description: 'Visual turn cues, vibration alerts, captions & sign-language tools.',
+  },
+  {
+    id: 'NON_SPEAKING',
+    label: 'Non-Speaking',
+    description: 'Communication board, text-to-speech & saved helper cards.',
+  },
+  {
+    id: 'WHEELCHAIR',
+    label: 'Wheelchair Accessible',
+    description: 'Prioritize step-free entrances, ramps, elevators & flush curb cuts.',
+  },
+  {
+    id: 'MOBILITY_ASSISTANCE',
+    label: 'General Mobility Assistance',
+    description: 'Avoid steep slopes and damaged pathways while routing.',
+  },
+  {
+    id: 'OTHER',
+    label: 'Other Accessibility Requirements',
+    description: 'Custom accessibility setup alongside shared mobility features.',
+  },
+  {
+    id: 'STANDARD',
+    label: 'Standard Navigation',
+    description: 'Balanced accessible navigation without disability-specific tools.',
+  },
+];
+
 export function AuthPage() {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState('');
-  const [regModes, setRegModes] = useState<Array<'BLIND' | 'DEAF' | 'NON_SPEAKING'>>([]);
+  const [regModes, setRegModes] = useState<AccessibilityMode[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -39,6 +81,18 @@ export function AuthPage() {
     rawFrom && !['/auth', '/login', '/register', '/onboarding'].includes(rawFrom)
       ? rawFrom
       : '/dashboard';
+
+  function toggleRegistrationMode(selectedId: AccessibilityMode) {
+    setRegModes((prev) => {
+      if (selectedId === 'STANDARD') {
+        return prev.includes('STANDARD') ? [] : ['STANDARD'];
+      }
+      const withoutStandard = prev.filter((m) => m !== 'STANDARD');
+      return withoutStandard.includes(selectedId)
+        ? withoutStandard.filter((m) => m !== selectedId)
+        : [...withoutStandard, selectedId];
+    });
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -70,14 +124,17 @@ export function AuthPage() {
         });
         navigate(loggedUser.onboarded ? from : '/onboarding', { replace: true });
       } else {
-        const initialModes: AccessibilityMode[] | undefined =
-          regModes.length > 0 ? regModes : undefined;
+        const hasChosen = regModes.length > 0;
+        const initialModes: AccessibilityMode[] = hasChosen ? regModes : ['STANDARD'];
+        const skipped = !hasChosen || regModes.includes('STANDARD');
         const newUser = await register(email, password, fullName, {
           modes: initialModes,
+          onboarded: true,
+          onboardingStatus: skipped ? 'SKIPPED' : 'COMPLETED',
         });
-        setSuccessMsg(`Account created for ${newUser.fullName}. Opening personalization...`);
-        announce(`Account created for ${newUser.fullName}. Continuing to accessibility setup.`);
-        navigate('/onboarding', { replace: true });
+        setSuccessMsg(`Account created for ${newUser.fullName}. Opening your personalized workspace...`);
+        announce(`Account created for ${newUser.fullName}. Loading your personalized dashboard.`);
+        navigate('/dashboard', { replace: true });
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Authentication failed.';
@@ -86,14 +143,6 @@ export function AuthPage() {
     } finally {
       setSubmitting(false);
     }
-  }
-
-  function fillCredentials(demoEmail: string, demoPassword: string) {
-    setMode('login');
-    setEmail(demoEmail);
-    setPassword(demoPassword);
-    setError(null);
-    setSuccessMsg(null);
   }
 
   return (
@@ -258,43 +307,47 @@ export function AuthPage() {
               )}
 
               {mode === 'register' && (
-                <div className="space-y-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-[var(--text-primary)]">
-                      Accessibility Profile (Optional)
+                <div className="space-y-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 p-4">
+                  <div className="space-y-0.5">
+                    <span className="text-sm font-bold text-[var(--text-primary)] block">
+                      Select Your Accessibility Profile
                     </span>
-                    <span className="text-[11px] text-[var(--text-secondary)]">
-                      Multi-select or skip
-                    </span>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Choose one or more profiles that fit how you navigate, or leave unselected for Standard Navigation. You can change this anytime in Settings.
+                    </p>
                   </div>
-                  <div className="flex flex-wrap gap-2" role="group" aria-label="Optional accessibility profile pre-selection">
-                    {(
-                      [
-                        { id: 'BLIND', label: 'Blind / Low Vision' },
-                        { id: 'DEAF', label: 'Deaf / Hard of Hearing' },
-                        { id: 'NON_SPEAKING', label: 'Non-Speaking' },
-                      ] as const
-                    ).map((opt) => {
+                  <div
+                    className="grid gap-2 max-h-64 overflow-y-auto pr-1"
+                    role="group"
+                    aria-label="Accessibility profile choices during account creation"
+                  >
+                    {REGISTRATION_PROFILES.map((opt) => {
                       const active = regModes.includes(opt.id);
                       return (
                         <button
                           key={opt.id}
                           type="button"
                           aria-pressed={active}
-                          onClick={() =>
-                            setRegModes((prev) =>
-                              prev.includes(opt.id)
-                                ? prev.filter((m) => m !== opt.id)
-                                : [...prev, opt.id]
-                            )
-                          }
-                          className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                          onClick={() => toggleRegistrationMode(opt.id)}
+                          className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer ${
                             active
-                              ? 'border-transparent brand-gradient-bg text-white shadow-xs'
-                              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#3867FF]/60'
+                              ? 'border-[#3867FF] bg-[#3867FF]/12 ring-2 ring-[#3867FF]/30'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#3867FF]/55'
                           }`}
                         >
-                          {opt.label}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-[var(--text-primary)]">
+                              {opt.label}
+                            </span>
+                            {active && (
+                              <span className="text-[11px] font-bold text-[#3867FF]">
+                                Selected
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+                            {opt.description}
+                          </p>
                         </button>
                       );
                     })}
@@ -379,46 +432,6 @@ export function AuthPage() {
                 )}
               </Button>
             </form>
-
-            <div className="border-t border-[var(--border-subtle)] pt-4 space-y-2.5">
-              <p className="text-xs font-bold text-[var(--text-secondary)]">
-                Quick Evaluation Accounts (DemoPass123! / AdminPass123!)
-              </p>
-              <div className="grid grid-cols-2 gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => fillCredentials('blind@naviguide.ai', 'DemoPass123!')}
-                >
-                  Blind Mode
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => fillCredentials('deaf@naviguide.ai', 'DemoPass123!')}
-                >
-                  Deaf Mode
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => fillCredentials('nonspeaking@naviguide.ai', 'DemoPass123!')}
-                >
-                  Non-Speaking
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => fillCredentials('admin@naviguide.ai', 'AdminPass123!')}
-                >
-                  Admin Account
-                </Button>
-              </div>
-            </div>
           </Card>
 
           <p className="text-center text-xs text-[var(--text-secondary)]">

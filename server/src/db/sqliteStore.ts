@@ -612,18 +612,34 @@ export class SqliteStore {
     onboardingCompleted = false,
     onboardingStatus: 'PENDING' | 'COMPLETED' | 'SKIPPED' = 'PENDING'
   ): void {
+    const isBlind = modes.includes('BLIND') || modes.includes('VISUALLY_IMPAIRED');
+    const isDeaf = modes.includes('DEAF');
+    const isNonSpeaking = modes.includes('NON_SPEAKING');
+    const voiceInstructions = isBlind ? 1 : isDeaf ? 0 : 1;
+    const detailsJson = JSON.stringify({
+      onboardingStatus,
+      alertSettings: {
+        visualAlerts: isDeaf || isNonSpeaking || !isBlind,
+        vibrationAlerts: isBlind || isDeaf || true,
+        audioAlerts: isBlind ? true : isDeaf ? false : true,
+        flashBanner: isDeaf,
+      },
+      activeExperience: 'AUTO',
+    });
     this.db
       .prepare(
         `INSERT INTO user_preferences
          (id, user_id, modes_json, voice_instructions, high_contrast, large_text, reduced_motion, theme, preferred_language, alert_volume, avoid_stairs, avoid_steep_slopes, prefer_ramps_elevators, onboarding_completed, onboarding_status, profile_details_json, updated_at)
-         VALUES (?, ?, ?, 1, 0, 0, 0, 'light', 'en', 85, 1, 1, 1, ?, ?, '{}', ?)`
+         VALUES (?, ?, ?, ?, 0, 0, 0, 'light', 'en', 85, 1, 1, 1, ?, ?, ?, ?)`
       )
       .run(
         crypto.randomUUID(),
         userId,
         JSON.stringify(modes),
+        voiceInstructions,
         onboardingCompleted ? 1 : 0,
         onboardingStatus,
+        detailsJson,
         now
       );
   }

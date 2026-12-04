@@ -63,7 +63,7 @@ function formatOsrmStepInstruction(step: OsrmStep, mode: AccessibilityMode): str
       base = `${step.maneuver.type}${mod}${street}`;
   }
 
-  if (mode === 'VISUALLY_IMPAIRED') {
+  if (mode === 'BLIND' || mode === 'VISUALLY_IMPAIRED') {
     return `${base} for ${Math.max(5, Math.round(step.distance))} meters.`;
   }
   return base;
@@ -211,7 +211,7 @@ function buildFallbackCandidate(
   const steps: RouteStep[] = [
     {
       instruction:
-        mode === 'VISUALLY_IMPAIRED'
+        mode === 'BLIND' || mode === 'VISUALLY_IMPAIRED'
           ? `Begin estimated pedestrian route. Proceed ${Math.round(totalDist * 0.33)} meters toward first waypoint. Keep alert for curbs and crossings.`
           : 'Begin estimated accessible route toward destination.',
       distanceMeters: Math.round(totalDist * 0.33),

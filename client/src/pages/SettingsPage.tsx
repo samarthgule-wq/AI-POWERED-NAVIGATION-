@@ -109,6 +109,7 @@ export function SettingsPage() {
 
   const [fullName, setFullName] = useState(user?.fullName ?? '');
   const [form, setForm] = useState<UserPreferences>(preferences);
+  const [isEditingProfiles, setIsEditingProfiles] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -174,6 +175,7 @@ export function SettingsPage() {
 
   useEffect(() => {
     setFullName(user?.fullName ?? '');
+    setIsEditingProfiles(false);
     setHasUnsavedChanges(false);
     setSaveError(null);
     setSavedMsg(null);
@@ -280,6 +282,7 @@ export function SettingsPage() {
   function discardDraftChanges() {
     setForm(preferences);
     setFullName(user?.fullName ?? '');
+    setIsEditingProfiles(false);
     setHasUnsavedChanges(false);
     setSaveError(null);
     setSavedMsg(null);
@@ -306,6 +309,7 @@ export function SettingsPage() {
         });
         const nextCfg = buildAccessibilityConfig(updatedUser.preferences);
         setHasUnsavedChanges(false);
+        setIsEditingProfiles(false);
         setSavedMsg(
           `Preferences saved to your account. Active mode is now ${nextCfg.summaryLabel}.`
         );
@@ -323,6 +327,7 @@ export function SettingsPage() {
       } else {
         setPreferencesLocal(form);
         setHasUnsavedChanges(false);
+        setIsEditingProfiles(false);
         setSavedMsg('Accessibility settings saved locally on this browser.');
         announce('Accessibility settings updated locally.', {
           speak: form.voiceInstructions && !form.modes.includes('DEAF'),
@@ -483,22 +488,29 @@ export function SettingsPage() {
               <div>
                 <h2 className="text-lg font-bold tracking-tight">Accessibility Preferences</h2>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Select one or combine multiple profiles. Click &ldquo;Save Settings&rdquo; to apply and persist across your account.
+                  Manage your account accessibility profile(s) from Settings. Updates take effect immediately after saving.
                 </p>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => navigate('/onboarding')}
-              >
-                Re-run Onboarding Wizard
-              </Button>
+              {!isEditingProfiles && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  aria-expanded={isEditingProfiles}
+                  onClick={() => {
+                    setSavedMsg(null);
+                    setSaveError(null);
+                    setIsEditingProfiles(true);
+                  }}
+                >
+                  Edit Preferences
+                </Button>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-semibold text-[var(--text-secondary)]">
-                Currently Active:
+                Current Selected Profile(s):
               </span>
               {preferences.modes.map((m) => (
                 <Badge key={m} tone="blue">
@@ -507,66 +519,101 @@ export function SettingsPage() {
               ))}
               {hasUnsavedChanges && (
                 <Badge tone="orange">
-                  Previewing Draft: {draftPreviewConfig.summaryLabel} (Unsaved)
+                  Editing Draft: {draftPreviewConfig.summaryLabel} (Unsaved)
                 </Badge>
               )}
             </div>
 
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Accessibility Profiles">
-              {MODES.map((m) => {
-                const active = form.modes.includes(m.id);
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => toggleMode(m.id)}
-                    aria-pressed={active}
-                    className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
-                      active
-                        ? 'border-transparent brand-gradient-bg text-white shadow-sm'
-                        : 'surface-card hover:border-[#3867FF]/60'
-                    }`}
-                  >
-                    {active && <Check className="h-4 w-4" aria-hidden="true" />}
-                    {m.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Explain what changes for currently selected profiles */}
+            {/* Enabled accessibility feature summary */}
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-4 space-y-2">
               <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                What changes when these profiles are active
+                Enabled Accessibility Features
               </p>
               <ul className="space-y-1.5 text-xs text-[var(--text-secondary)]">
-                {MODES.filter((m) => form.modes.includes(m.id)).map((m) => (
+                {MODES.filter((m) =>
+                  (isEditingProfiles ? form.modes : preferences.modes).includes(m.id)
+                ).map((m) => (
                   <li key={m.id}>
                     <strong className="text-[var(--text-primary)]">{m.label}:</strong> {m.impact}
                   </li>
                 ))}
+                <li>
+                  <strong className="text-[var(--text-primary)]">Active Alerts &amp; Display:</strong>{' '}
+                  {config.spokenAlerts === 'enabled' ? 'Spoken alerts ON' : 'Spoken alerts optional/off'},{' '}
+                  {config.visualAlerts === 'enabled' ? 'High-contrast visual alerts ON' : 'Visual alerts standard'},{' '}
+                  {config.vibrationAlerts === 'enabled' ? 'Vibration ON' : 'Vibration OFF'},{' '}
+                  Text size {textSize.toUpperCase()}.
+                </li>
               </ul>
             </div>
 
-            <div>
-              <FieldLabel htmlFor="set-exp-view">Active Experience View</FieldLabel>
-              <Select
-                id="set-exp-view"
-                value={form.activeExperience ?? 'AUTO'}
-                onChange={(e) =>
-                  setField(
-                    'activeExperience',
-                    e.target.value as UserPreferences['activeExperience']
-                  )
-                }
-              >
-                <option value="AUTO">Automatic (Matches Selected Modes)</option>
-                <option value="BLIND">Blind / Low-Vision Audio Dashboard</option>
-                <option value="DEAF">Deaf / Hard-of-Hearing Dashboard</option>
-                <option value="NON_SPEAKING">Non-Speaking Communication Dashboard</option>
-                <option value="COMBINED">Combined Multi-Disability Workspace</option>
-              </Select>
-            </div>
+            {isEditingProfiles && (
+              <div className="space-y-4 pt-2 border-t border-[var(--border-subtle)]">
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Accessibility Profiles">
+                  {MODES.map((m) => {
+                    const active = form.modes.includes(m.id);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => toggleMode(m.id)}
+                        aria-pressed={active}
+                        className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
+                          active
+                            ? 'border-transparent brand-gradient-bg text-white shadow-sm'
+                            : 'surface-card hover:border-[#3867FF]/60'
+                        }`}
+                      >
+                        {active && <Check className="h-4 w-4" aria-hidden="true" />}
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div>
+                  <FieldLabel htmlFor="set-exp-view">Active Experience View</FieldLabel>
+                  <Select
+                    id="set-exp-view"
+                    value={form.activeExperience ?? 'AUTO'}
+                    onChange={(e) =>
+                      setField(
+                        'activeExperience',
+                        e.target.value as UserPreferences['activeExperience']
+                      )
+                    }
+                  >
+                    <option value="AUTO">Automatic (Matches Selected Modes)</option>
+                    <option value="BLIND">Blind / Low-Vision Audio Dashboard</option>
+                    <option value="DEAF">Deaf / Hard-of-Hearing Dashboard</option>
+                    <option value="NON_SPEAKING">Non-Speaking Communication Dashboard</option>
+                    <option value="COMBINED">Combined Multi-Disability Workspace</option>
+                  </Select>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="md"
+                    disabled={saving}
+                    onClick={() => void savePreferencesNow()}
+                  >
+                    <Save className="h-4 w-4" aria-hidden="true" />
+                    {saving ? 'Saving Changes...' : 'Save Changes'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="md"
+                    disabled={saving}
+                    onClick={discardDraftChanges}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
           </Card>
 
           {/* 3. Interface Preferences Section */}
@@ -989,7 +1036,7 @@ export function SettingsPage() {
           <div className="flex flex-wrap items-center gap-3">
             <Button type="submit" size="lg" disabled={saving}>
               <Save className="h-5 w-5" aria-hidden="true" />
-              {saving ? 'Saving Preferences...' : 'Save Settings'}
+              {saving ? 'Saving All Settings...' : 'Save All Settings'}
             </Button>
             {hasUnsavedChanges && (
               <Button

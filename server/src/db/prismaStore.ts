@@ -115,6 +115,21 @@ export class PrismaStore {
     const onboarded = Boolean(input.onboarded);
     const onboardingStatus =
       input.onboardingStatus ?? (onboarded ? 'COMPLETED' : 'PENDING');
+    const isBlind =
+      initialModes.includes('BLIND') || initialModes.includes('VISUALLY_IMPAIRED');
+    const isDeaf = initialModes.includes('DEAF');
+    const isNonSpeaking = initialModes.includes('NON_SPEAKING');
+    const voiceInstructions = isBlind ? true : isDeaf ? false : true;
+    const profileDetailsJson = JSON.stringify({
+      onboardingStatus,
+      alertSettings: {
+        visualAlerts: isDeaf || isNonSpeaking || !isBlind,
+        vibrationAlerts: true,
+        audioAlerts: isBlind ? true : isDeaf ? false : true,
+        flashBanner: isDeaf,
+      },
+      activeExperience: 'AUTO',
+    });
     const user = await this.prisma.user.create({
       data: {
         email: input.email.trim().toLowerCase(),
@@ -125,8 +140,10 @@ export class PrismaStore {
         preferences: {
           create: {
             modes: initialModes as never,
+            voiceInstructions,
             onboardingCompleted: onboarded,
             onboardingStatus,
+            profileDetailsJson,
           },
         },
       },

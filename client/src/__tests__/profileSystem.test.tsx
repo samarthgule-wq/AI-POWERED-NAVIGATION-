@@ -11,6 +11,7 @@ import { NetworkProvider } from '../contexts/NetworkContext';
 import { OnboardingPage } from '../pages/OnboardingPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { AuthPage } from '../pages/AuthPage';
+import { RoutePlannerPage } from '../pages/RoutePlannerPage';
 import { AppShell } from '../components/layout/AppShell';
 
 function makeUser(
@@ -263,6 +264,10 @@ describe('NAVIGUIDE AI Profile-Based Accessibility System (DOM Integration)', ()
       </Routes>
     );
 
+    // Sign In page must NOT show profile selection or quick evaluation profile buttons
+    expect(screen.queryByText(/Select Your Accessibility Profile/i)).toBeNull();
+    expect(screen.queryByText(/Quick Evaluation Accounts/i)).toBeNull();
+
     // 1. Login as Deaf user
     fireEvent.change(screen.getByLabelText(/Email Address/i), {
       target: { value: 'deaf@naviguide.ai' },
@@ -286,7 +291,7 @@ describe('NAVIGUIDE AI Profile-Based Accessibility System (DOM Integration)', ()
     await screen.findByText(/Your personalized navigation experience awaits/i);
     expect(document.documentElement.getAttribute('data-experience')).toBe('standard');
 
-    // 3. Log in as Blind user -> switches immediately to audio-first Blind UI
+    // 3. Log in as Blind user -> switches immediately to audio-first Blind UI without asking again
     currentLoginEmail = 'blind@naviguide.ai';
     fireEvent.change(screen.getByLabelText(/Email Address/i), {
       target: { value: 'blind@naviguide.ai' },
@@ -303,7 +308,98 @@ describe('NAVIGUIDE AI Profile-Based Accessibility System (DOM Integration)', ()
     expect(screen.queryByText(/Sign Language Guide/i)).toBeNull();
   });
 
-  it('updates preferences in Settings with immediate UI update and preserves valid config on backend failure', async () => {
+  it('allows selecting Blind profile during Create Account, persists to DB, and restores after logout/login', async () => {
+    let persistedUser: PublicUser | null = null;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/auth/register') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as {
+          email: string;
+          fullName: string;
+          modes?: UserPreferences['modes'];
+          onboarded?: boolean;
+          onboardingStatus?: UserPreferences['onboardingStatus'];
+        };
+        persistedUser = makeUser({
+          id: 'reg-blind-1',
+          email: body.email,
+          fullName: body.fullName,
+          onboarded: Boolean(body.onboarded),
+          preferences: {
+            modes: body.modes ?? ['STANDARD'],
+            voiceInstructions: true,
+            onboardingStatus: body.onboardingStatus ?? 'COMPLETED',
+          },
+        });
+        return new Response(JSON.stringify({ user: persistedUser, token: 'tok-reg' }), {
+          status: 201,
+        });
+      }
+      if (url.endsWith('/auth/login') && init?.method === 'POST') {
+        return new Response(JSON.stringify({ user: persistedUser, token: 'tok-login' }), {
+          status: 200,
+        });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderAppRoutes(
+      '/auth',
+      <Routes>
+        <Route path="/" element={<AuthPage />} />
+        <Route path="/auth" element={<AuthPage />} />
+        <Route
+          path="/dashboard"
+          element={
+            <AppShell title="Personalized Hub">
+              <div data-testid="dash-ready">Dashboard Ready</div>
+            </AppShell>
+          }
+        />
+      </Routes>
+    );
+
+    // Switch to Create Account
+    fireEvent.click(screen.getByRole('tab', { name: /Create Account/i }));
+    await screen.findByText(/Select Your Accessibility Profile/i);
+    // Verify all supported options exist cleanly on Create Account
+    expect(screen.getByRole('button', { name: /Wheelchair Accessible/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Standard Navigation/i })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(/Full Name/i), {
+      target: { value: 'Jordan Taylor' },
+    });
+    fireEvent.change(screen.getByLabelText(/Email Address/i), {
+      target: { value: 'jordan@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Password/i), {
+      target: { value: 'Password123!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Blind \/ Low Vision/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Create Account & Personalize/i }));
+
+    await screen.findByTestId('dash-ready');
+    expect(persistedUser).toBeTruthy();
+    expect(document.documentElement.getAttribute('data-experience')).toBe('blind');
+
+    // Logout & sign back in -> Blind profile restores without another selector
+    fireEvent.click(screen.getByRole('button', { name: /Sign out/i }));
+    await screen.findByLabelText(/Email Address/i);
+    expect(screen.queryByText(/Select Your Accessibility Profile/i)).toBeNull();
+
+    fireEvent.change(screen.getByLabelText(/Email Address/i), {
+      target: { value: 'jordan@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Password/i), {
+      target: { value: 'Password123!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Sign In$/i }));
+
+    await screen.findByTestId('dash-ready');
+    expect(document.documentElement.getAttribute('data-experience')).toBe('blind');
+  });
+
+  it('updates preferences in Settings via Edit Preferences, Save Changes, Cancel and preserves valid config on backend failure', async () => {
     let dbUser = makeUser({
       preferences: { modes: ['DEAF'], voiceInstructions: false, highContrast: false },
     });
@@ -345,11 +441,18 @@ describe('NAVIGUIDE AI Profile-Based Accessibility System (DOM Integration)', ()
       expect(document.documentElement.getAttribute('data-experience')).toBe('deaf')
     );
 
-    // Select NON_SPEAKING alongside DEAF and submit form while backend fails
-    const nonSpeakingBtn = screen.getByRole('button', { name: /^Non-Speaking$/i });
-    fireEvent.click(nonSpeakingBtn);
-    const saveBtn = screen.getByRole('button', { name: /Save Settings/i });
-    fireEvent.submit(saveBtn.closest('form')!);
+    // Cancel discards draft changes without modifying active profile
+    fireEvent.click(screen.getByRole('button', { name: /Edit Preferences/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Non-Speaking$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel$/i }));
+    expect(screen.queryByRole('button', { name: /^Non-Speaking$/i })).toBeNull();
+    expect(document.documentElement.getAttribute('data-experience')).toBe('deaf');
+
+    // Re-open Edit Preferences, select NON_SPEAKING alongside DEAF, save while backend fails
+    fireEvent.click(screen.getByRole('button', { name: /Edit Preferences/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Non-Speaking$/i }));
+    const saveBtn = screen.getByRole('button', { name: /Save Changes/i });
+    fireEvent.click(saveBtn);
 
     await screen.findByText(/Database temporarily unavailable/i);
     expect(screen.queryByText(/Preferences saved to your account/i)).toBeNull();
@@ -362,7 +465,178 @@ describe('NAVIGUIDE AI Profile-Based Accessibility System (DOM Integration)', ()
     fireEvent.click(screen.getByRole('button', { name: /Retry Save/i }));
 
     await screen.findByText(/Preferences saved to your account/i);
-    expect(document.documentElement.getAttribute('data-experience')).toBe('combined');
+    await waitFor(() =>
+      expect(document.documentElement.getAttribute('data-experience')).toBe('combined')
+    );
     expect(screen.getByRole('button', { name: /Open quick communication card/i })).toBeTruthy();
+  });
+
+  it('removes duplicate mode selectors in RoutePlannerPage and plans routes to the exact entered destination', async () => {
+    const blindUser = makeUser({
+      preferences: { modes: ['BLIND'], voiceInstructions: true },
+    });
+    localStorage.setItem('naviguide_auth_token', 'tok-nav');
+
+    const plannedPayloads: Array<{
+      origin: { lat: number; lng: number; label: string };
+      destination: { lat: number; lng: number; label: string };
+      mode: string;
+    }> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        return new Response(JSON.stringify({ user: blindUser }), { status: 200 });
+      }
+      if (url.endsWith('/facilities')) {
+        return new Response(JSON.stringify({ facilities: [] }), { status: 200 });
+      }
+      if (url.endsWith('/reports')) {
+        return new Response(JSON.stringify({ reports: [] }), { status: 200 });
+      }
+      if (url.includes('/routes/geocode')) {
+        const q = decodeURIComponent(url.split('q=')[1] ?? '').toLowerCase();
+        if (q.includes('city hall')) {
+          return new Response(
+            JSON.stringify({
+              results: [{ label: 'City Hall, San Francisco', lat: 37.7792, lng: -122.4191, type: 'place' }],
+              source: 'NOMINATIM_OSM',
+            }),
+            { status: 200 }
+          );
+        }
+        if (q.includes('library')) {
+          return new Response(
+            JSON.stringify({
+              results: [{ label: 'Civic Center Library', lat: 37.7785, lng: -122.4159, type: 'library' }],
+              source: 'NOMINATIM_OSM',
+            }),
+            { status: 200 }
+          );
+        }
+        if (q.includes('ferry')) {
+          return new Response(
+            JSON.stringify({
+              results: [{ label: 'Ferry Building, Embarcadero', lat: 37.7955, lng: -122.3937, type: 'transit' }],
+              source: 'NOMINATIM_OSM',
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ results: [], source: 'NOMINATIM_OSM' }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith('/routes/plan') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        plannedPayloads.push(body);
+        return new Response(
+          JSON.stringify({
+            routes: [
+              {
+                id: `route-${plannedPayloads.length}`,
+                profile: 'SAFEST',
+                title: `Route to ${body.destination.label}`,
+                distanceMeters: 620,
+                durationSeconds: 490,
+                accessibilityScore: 94,
+                coordinates: [
+                  [body.origin.lat, body.origin.lng],
+                  [body.destination.lat, body.destination.lng],
+                ],
+                steps: [
+                  {
+                    instruction: `Proceed to ${body.destination.label} for 620 meters.`,
+                    distanceMeters: 620,
+                    durationSeconds: 490,
+                    latitude: body.destination.lat,
+                    longitude: body.destination.lng,
+                    maneuverType: 'arrive',
+                  },
+                ],
+                knownBarriers: [],
+                availableFacilities: [],
+                factors: {
+                  stairsCount: 0,
+                  stairsSource: 'OSM_DATA',
+                  rampsAvailable: 2,
+                  rampsSource: 'OSM_DATA',
+                  surfaceCondition: 'SMOOTH',
+                  surfaceSource: 'OSM_DATA',
+                  maxSlopePercent: 2,
+                  slopeSource: 'OSM_DATA',
+                  reportedObstaclesCount: 0,
+                  obstaclesSource: 'VERIFIED_REPORT',
+                  accessibleCrossingsCount: 3,
+                  crossingsSource: 'OSM_DATA',
+                },
+                explanation: `Direct accessible route to ${body.destination.label}.`,
+                dataSource: 'OSM_OSRM',
+                isFallbackEstimate: false,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderAppRoutes(
+      '/routes',
+      <Routes>
+        <Route path="/routes" element={<RoutePlannerPage />} />
+      </Routes>
+    );
+
+    await screen.findByText(/Plan Accessible Trip/i);
+    await waitFor(() =>
+      expect(document.documentElement.getAttribute('data-experience')).toBe('blind')
+    );
+
+    // Must NOT contain duplicate Accessibility Mode or Accessibility Profile (Optional) selectors
+    expect(screen.queryByLabelText(/Accessibility Mode/i)).toBeNull();
+    expect(screen.queryByText(/Accessibility Profile \(Optional\)/i)).toBeNull();
+
+    // Enter exact origin + exact destination 1 -> calculates exact route with saved BLIND profile
+    fireEvent.change(screen.getByLabelText(/Starting Location/i), {
+      target: { value: 'City Hall' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Destination$/i), {
+      target: { value: 'Civic Center Library' },
+    });
+    const planForm = screen
+      .getByRole('button', { name: /Compare 3 Accessible Routes/i })
+      .closest('form')!;
+    fireEvent.submit(planForm);
+
+    await screen.findByRole('heading', { name: /^Route to Civic Center Library$/i });
+    expect(plannedPayloads[0].mode).toBe('BLIND');
+    expect(plannedPayloads[0].destination.label).toBe('Civic Center Library');
+    expect(plannedPayloads[0].destination.lat).toBeCloseTo(37.7785, 3);
+
+    // Change destination to Ferry Building -> clears stale route & plans to exact new destination
+    fireEvent.change(screen.getByLabelText(/^Destination$/i), {
+      target: { value: 'Ferry Building' },
+    });
+    expect(
+      screen.queryByRole('heading', { name: /^Route to Civic Center Library$/i })
+    ).toBeNull();
+    fireEvent.submit(planForm);
+
+    await screen.findByRole('heading', { name: /^Route to Ferry Building, Embarcadero$/i });
+    expect(plannedPayloads[1].destination.label).toBe('Ferry Building, Embarcadero');
+    expect(plannedPayloads[1].destination.lat).toBeCloseTo(37.7955, 3);
+
+    // Entering unfindable destination must show friendly error and NEVER substitute a hardcoded fallback
+    fireEvent.change(screen.getByLabelText(/^Destination$/i), {
+      target: { value: 'Nowhere Invalid Place 999' },
+    });
+    fireEvent.submit(planForm);
+    await waitFor(() => {
+      const alerts = screen.getAllByRole('alert');
+      expect(alerts.some((el) => /could not be found/i.test(el.textContent ?? ''))).toBe(true);
+    });
+    expect(plannedPayloads.length).toBe(2);
   });
 });

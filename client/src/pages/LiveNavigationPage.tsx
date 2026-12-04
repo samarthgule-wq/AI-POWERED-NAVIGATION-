@@ -59,7 +59,7 @@ interface StoredActiveRoute {
 export function LiveNavigationPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { preferences, announce } = useAccessibility();
+  const { preferences, primaryMode, announce } = useAccessibility();
   const config = useAccessibilityConfig();
   const { notify } = useNotificationEngine();
 
@@ -156,7 +156,7 @@ export function LiveNavigationPage() {
           destinationLabel: session.destination.label,
           destinationLat: session.destination.lat,
           destinationLng: session.destination.lng,
-          mode: session.mode,
+          mode: primaryMode,
           routeProfile: session.route.profile,
           distanceMeters: session.route.distanceMeters,
           durationSeconds: session.route.durationSeconds,
@@ -191,7 +191,7 @@ export function LiveNavigationPage() {
           label: livePos ? 'Current GPS Position' : session.origin.label,
         },
         destination: session.destination,
-        mode: session.mode,
+        mode: primaryMode,
         blockedPoint: {
           lat: blockedLat,
           lng: blockedLng,
