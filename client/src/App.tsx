@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AccessibilityProvider } from './contexts/AccessibilityContext';
+import { AssistantProvider } from './contexts/AssistantContext';
 import { AuthProvider } from './contexts/AuthContext';
 import { NetworkProvider } from './contexts/NetworkContext';
 import { LandingPage } from './pages/LandingPage';
@@ -33,27 +34,29 @@ export function App() {
       <AccessibilityProvider>
         <AuthProvider>
           <NetworkProvider>
-            <BrowserRouter>
-              <Routes>
-                <Route path="/" element={<LandingPage />} />
-                <Route path="/auth" element={<AuthPage />} />
-                <Route path="/login" element={<AuthPage defaultMode="login" />} />
-                <Route path="/register" element={<AuthPage defaultMode="register" />} />
-                <Route path="/onboarding" element={<OnboardingPage />} />
-                <Route path="/dashboard" element={<DashboardPage />} />
-                <Route path="/routes" element={<RoutePlannerPage />} />
-                <Route path="/navigate" element={<LiveNavigationPage />} />
-                <Route path="/vision" element={<VisionAssistantPage />} />
-                <Route path="/facilities" element={<FacilitiesPage />} />
-                <Route path="/reports" element={<ReportsPage />} />
-                <Route path="/history" element={<HistoryPage />} />
-                <Route path="/sign-language" element={<SignLanguagePage />} />
-                <Route path="/emergency" element={<EmergencyPage />} />
-                <Route path="/settings" element={<SettingsPage />} />
-                <Route path="/admin" element={<AdminDashboardPage />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
-            </BrowserRouter>
+            <AssistantProvider>
+              <BrowserRouter>
+                <Routes>
+                  <Route path="/" element={<LandingPage />} />
+                  <Route path="/auth" element={<AuthPage />} />
+                  <Route path="/login" element={<AuthPage defaultMode="login" />} />
+                  <Route path="/register" element={<AuthPage defaultMode="register" />} />
+                  <Route path="/onboarding" element={<OnboardingPage />} />
+                  <Route path="/dashboard" element={<DashboardPage />} />
+                  <Route path="/routes" element={<RoutePlannerPage />} />
+                  <Route path="/navigate" element={<LiveNavigationPage />} />
+                  <Route path="/vision" element={<VisionAssistantPage />} />
+                  <Route path="/facilities" element={<FacilitiesPage />} />
+                  <Route path="/reports" element={<ReportsPage />} />
+                  <Route path="/history" element={<HistoryPage />} />
+                  <Route path="/sign-language" element={<SignLanguagePage />} />
+                  <Route path="/emergency" element={<EmergencyPage />} />
+                  <Route path="/settings" element={<SettingsPage />} />
+                  <Route path="/admin" element={<AdminDashboardPage />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </BrowserRouter>
+            </AssistantProvider>
           </NetworkProvider>
         </AuthProvider>
       </AccessibilityProvider>

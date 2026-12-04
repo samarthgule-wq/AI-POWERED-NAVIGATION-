@@ -6,6 +6,7 @@ import type {
   AssistantChatResponse,
   EmergencyEvent,
   FacilityCategory,
+  GeminiHealthStatus,
   GeocodeResult,
   NavigationHistoryItem,
   ObstacleDetectionRecord,
@@ -496,16 +497,30 @@ export const api = {
   },
 
   assistant: {
-    status: () =>
-      request<{
-        configured: boolean;
-        model: string;
-        allowedRoutes: Array<{ route: string; title: string }>;
-      }>('/assistant/status'),
+    health: (refresh = false) =>
+      request<GeminiHealthStatus & { service: string }>(
+        refresh ? '/assistant/health?refresh=1' : '/assistant/health'
+      ),
+    status: (refresh = false) =>
+      request<
+        GeminiHealthStatus & {
+          assistantName?: string;
+          envKeyPresent?: boolean;
+          allowedActions?: string[];
+          allowedRoutes: Array<{ route: string; title: string }>;
+        }
+      >(refresh ? '/assistant/status?refresh=1' : '/assistant/status'),
     chat: (payload: {
       message: string;
       currentPath: string;
       history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+      uiState?: {
+        hasOrigin?: boolean;
+        originLabel?: string;
+        hasDestination?: boolean;
+        destinationLabel?: string;
+        hasActiveRoute?: boolean;
+      };
       clientCapabilities?: {
         speechRecognitionSupported?: boolean;
         speechSynthesisSupported?: boolean;

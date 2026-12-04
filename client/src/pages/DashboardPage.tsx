@@ -151,7 +151,7 @@ function StandardDashboardContent() {
       </div>
 
       <div className="grid lg:grid-cols-3 gap-5">
-        <Card className="lg:col-span-2 space-y-4">
+        <Card data-navi-section="dashboard-search" className="lg:col-span-2 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
               <h2 className="text-base font-extrabold flex items-center gap-2">
@@ -220,7 +220,7 @@ function StandardDashboardContent() {
           )}
         </Card>
 
-        <Card className="space-y-4">
+        <Card data-navi-section="dashboard-actions" className="space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-extrabold flex items-center gap-2">
               <Activity className="h-4 w-4 text-[#8057F5]" aria-hidden="true" />

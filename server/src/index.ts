@@ -138,7 +138,7 @@ if (isMain) {
   const app = createApp();
   app.listen(env.port, '0.0.0.0', () => {
     console.log(
-      `[NaviGuide AI API] Listening on http://0.0.0.0:${env.port} (env: ${env.nodeEnv}, DB: ${env.dbDriver})`
+      `[NaviGuide AI API] Listening on http://0.0.0.0:${env.port} (env: ${env.nodeEnv}, DB: ${env.dbDriver}, geminiKeyPresent: ${Boolean(env.geminiApiKey)}, geminiModel: ${env.geminiModel}${env.geminiModelMisconfigured ? ', WARNING: invalid GEMINI_MODEL ignored' : ''})`
     );
   });
 }

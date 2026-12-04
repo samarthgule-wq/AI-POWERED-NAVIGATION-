@@ -271,3 +271,100 @@ export function startLiveSpeechTranscription(callbacks: {
     return null;
   }
 }
+
+const WAKE_PHRASE_RE = /^(?:.*\b)?(?:hey|hi|ok|okay)\s+(?:navi|navy)\b[,\s:.!?-]*(.*)$/i;
+
+export function extractWakeWordCommand(transcript: string): {
+  woke: boolean;
+  command: string;
+} {
+  const clean = transcript.trim();
+  if (!clean) return { woke: false, command: '' };
+  const match = clean.match(WAKE_PHRASE_RE);
+  if (!match) return { woke: false, command: '' };
+  return { woke: true, command: (match[1] ?? '').trim() };
+}
+
+/**
+ * Foreground-only local wake-word ("Hey NAVI") listener using browser SpeechRecognition.
+ * Ordinary speech without the wake phrase is ignored locally and never transmitted.
+ */
+export function startWakeWordListener(callbacks: {
+  lang?: string;
+  onWakePhrase: (inlineCommand: string) => void;
+  onError: (message: string, permissionDenied?: boolean) => void;
+  onStatusChange: (active: boolean) => void;
+}): (() => void) | null {
+  if (!isSpeechRecognitionSupported()) {
+    callbacks.onError(
+      'Background wake-word listening is not supported in this browser. Use Push-to-Talk or text commands instead.'
+    );
+    return null;
+  }
+
+  const w = window as unknown as Record<string, new () => SpeechRecognitionInstance>;
+  const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
+  const recognition = new SpeechRec();
+  recognition.lang = callbacks.lang ?? 'en-US';
+  recognition.continuous = true;
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 1;
+
+  let active = true;
+
+  recognition.onresult = (event) => {
+    const startIdx = event.resultIndex ?? 0;
+    for (let i = startIdx; i < event.results.length; i++) {
+      const res = event.results[i];
+      if (!res?.isFinal) continue;
+      const text = res[0]?.transcript ?? '';
+      const parsed = extractWakeWordCommand(text);
+      if (parsed.woke) {
+        callbacks.onWakePhrase(parsed.command);
+      }
+    }
+  };
+
+  recognition.onerror = (event) => {
+    if (event.error === 'aborted' || event.error === 'no-speech') return;
+    const denied = event.error === 'not-allowed' || event.error === 'service-not-allowed';
+    callbacks.onError(
+      denied
+        ? 'Microphone permission denied. Enable microphone access in browser settings or use text commands.'
+        : `Voice wake-word listener error: ${event.error}`,
+      denied
+    );
+    active = false;
+    callbacks.onStatusChange(false);
+  };
+
+  recognition.onend = () => {
+    if (active) {
+      try {
+        recognition.start();
+        return;
+      } catch {
+        active = false;
+      }
+    }
+    callbacks.onStatusChange(false);
+  };
+
+  try {
+    recognition.start();
+    callbacks.onStatusChange(true);
+    return () => {
+      active = false;
+      try {
+        recognition.stop();
+      } catch {
+        // ignore
+      }
+      callbacks.onStatusChange(false);
+    };
+  } catch {
+    callbacks.onError('Could not start wake-word microphone listener.');
+    callbacks.onStatusChange(false);
+    return null;
+  }
+}

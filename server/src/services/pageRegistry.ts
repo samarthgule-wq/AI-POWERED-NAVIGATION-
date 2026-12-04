@@ -1,5 +1,51 @@
-import { FacilityCategory, UserRole } from '../types/domain.js';
+import { AccessibilityMode, FacilityCategory, UserRole } from '../types/domain.js';
 import { ServerAccessibilityConfig } from './accessibilityConfig.js';
+
+export type NaviActionType =
+  | 'navigateToPage'
+  | 'setDestination'
+  | 'setStartingLocation'
+  | 'startNavigation'
+  | 'openSettings'
+  | 'updateAccessibilityProfile'
+  | 'openCamera'
+  | 'openSOS'
+  | 'logout'
+  | 'explainCurrentPage'
+  | 'focusDestinationField'
+  | 'none';
+
+export const ALLOWED_NAVI_ACTIONS: NaviActionType[] = [
+  'navigateToPage',
+  'setDestination',
+  'setStartingLocation',
+  'startNavigation',
+  'openSettings',
+  'updateAccessibilityProfile',
+  'openCamera',
+  'openSOS',
+  'logout',
+  'explainCurrentPage',
+  'focusDestinationField',
+  'none',
+];
+
+export const VALID_ACCESSIBILITY_MODES: AccessibilityMode[] = [
+  'DEAF',
+  'BLIND',
+  'NON_SPEAKING',
+  'OTHER',
+  'VISUALLY_IMPAIRED',
+  'WHEELCHAIR',
+  'MOBILITY_ASSISTANCE',
+  'STANDARD',
+];
+
+export interface AppPageSection {
+  id: string;
+  title: string;
+  summary: string;
+}
 
 export interface AppPageDefinition {
   route: string;
@@ -10,6 +56,7 @@ export interface AppPageDefinition {
   description: string;
   howToUse: string[];
   controls: string[];
+  sections: AppPageSection[];
 }
 
 export const VALID_FACILITY_CATEGORIES: FacilityCategory[] = [
@@ -42,6 +89,9 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
       'Review accessibility modes or select Sign In / Get Started to open your workspace.',
     ],
     controls: ['Sign In', 'Get Started', 'Theme Toggle'],
+    sections: [
+      { id: 'hero', title: 'Welcome Overview', summary: 'Introduces NAVIGUIDE AI accessibility navigation and sign-in entry.' },
+    ],
   },
   {
     route: '/auth',
@@ -50,7 +100,10 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
     requiresAuth: false,
     description: 'Sign in page to restore your saved accessibility profile and synced settings.',
     howToUse: ['Enter your registered email address and password, then choose Sign In.'],
-    controls: ['Email Address', 'Password', 'Sign In', 'Create Account tab'],
+    controls: ['Email Address (#auth-email)', 'Password (#auth-password)', 'Sign In button', 'Create Account tab'],
+    sections: [
+      { id: 'auth-form', title: 'Account Sign In Form', summary: 'Enter your email and password or switch to Create Account.' },
+    ],
   },
   {
     route: '/register',
@@ -62,7 +115,10 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
     howToUse: [
       'Enter your full name, select one or more accessibility profiles (or Standard Navigation), enter email and password, and tap Create Account.',
     ],
-    controls: ['Full Name', 'Accessibility Profile choices', 'Email Address', 'Password'],
+    controls: ['Full Name (#auth-fullname)', 'Accessibility Profile choices', 'Email Address', 'Password'],
+    sections: [
+      { id: 'auth-form', title: 'Create Account & Profile Picker', summary: 'Register an account and select initial accessibility profiles.' },
+    ],
   },
   {
     route: '/dashboard',
@@ -74,41 +130,56 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
     howToUse: [
       'Search a destination directly, refresh your GPS location, review nearby accessible facilities, or jump to Live Navigation, Camera, and Emergency SOS.',
     ],
-    controls: ['Destination Search', 'Refresh GPS', 'Quick Actions', 'Manage Preferences'],
+    controls: ['Destination Search (#dashboard-dest-search)', 'Refresh GPS', 'Quick Actions', 'Manage Preferences'],
+    sections: [
+      { id: 'dashboard-search', title: 'Location & Quick Destination Search', summary: 'Checks GPS status and searches a destination to plan routes.' },
+      { id: 'dashboard-actions', title: 'Quick Actions & Accessibility Strip', summary: 'Shows your active accessibility profile and launches key tools.' },
+    ],
   },
   {
     route: '/routes',
-    aliases: ['route planner', 'routes', 'directions', 'search destination', 'plan route'],
+    aliases: ['route planner', 'routes', 'navigation', 'directions', 'search destination', 'plan route'],
     title: 'Accessible Route Planner',
     requiresAuth: true,
     description:
       'Search any city, street, hospital, college, landmark, or address worldwide, pick points on the map, and compare Safest, Balanced, and Fastest pedestrian routes.',
     howToUse: [
-      '1. Set your Starting Location by tapping the GPS button, typing an address, or clicking the map.',
-      '2. Type your destination to see OpenStreetMap autocomplete suggestions and select the exact match.',
-      '3. Tap Compare 3 Accessible Routes, inspect factor provenance (Verified / Estimated / Unknown), and tap Start Live Navigation.',
+      '1. Set your Starting Location (#origin-input) using GPS, address search, or map click.',
+      '2. Type your Destination (#dest-input) to view OpenStreetMap suggestions and pick the exact match.',
+      '3. Tap Compare 3 Accessible Routes, inspect accessibility verification badges, and tap Start to begin Live Navigation.',
     ],
     controls: [
-      'Starting Location input & GPS button',
-      'Destination autocomplete search',
+      'Starting Location input (#origin-input) & Use Current GPS button',
+      'Destination input (#dest-input)',
       'Map pin picker',
       'Route Surface & Step-Free Filters',
       'Compare 3 Accessible Routes button',
     ],
+    sections: [
+      { id: 'route-origin', title: 'Starting Location', summary: 'Set your starting point using GPS, address autocomplete, or a map pin.' },
+      { id: 'route-dest', title: 'Destination Search', summary: 'Enter any landmark, station, hospital, or street and select a verified match.' },
+      { id: 'route-filters', title: 'Step-Free & Surface Filters', summary: 'Customize Avoid Stairs, Avoid Steep Slopes, and Prefer Ramps.' },
+      { id: 'route-results', title: 'Route Comparison Cards', summary: 'Compare Safest, Balanced, and Fastest pedestrian paths with honest accessibility status.' },
+    ],
   },
   {
     route: '/navigate',
-    aliases: ['live navigation', 'navigation', 'turn by turn', 'start navigation', 'guidance'],
+    aliases: ['live navigation', 'turn by turn', 'start navigation', 'guidance'],
     title: 'Live Navigation',
     requiresAuth: true,
     description:
-      'Active turn-by-turn navigation screen showing distance remaining, estimated arrival time, live GPS tracking, automatic off-route recalculation, and obstacle rerouting.',
+      'Active turn-by-turn navigation screen showing distance remaining, estimated arrival time (ETA), live GPS tracking, automatic off-route recalculation, and obstacle rerouting.',
     howToUse: [
       'Start by selecting a route from the Route Planner.',
       'Use Pause/Resume, Next Step, or Repeat during guidance.',
       'Enable Live GPS Watch for off-route detection and tap Obstacle Ahead — Reroute if a pathway is blocked.',
     ],
     controls: ['Repeat', 'Pause/Resume', 'Next Step / Finish', 'Stop', 'Enable Live GPS Watch', 'Obstacle Ahead — Reroute'],
+    sections: [
+      { id: 'nav-card', title: 'Active Step & ETA Card', summary: 'Shows the current turn instruction, remaining distance, and estimated arrival time.' },
+      { id: 'nav-controls', title: 'GPS Watch, Camera & Reroute Controls', summary: 'Toggle live GPS off-route tracking or report a barrier to recalculate.' },
+      { id: 'nav-steps', title: 'Full Step-by-Step List', summary: 'Lists every upcoming pedestrian step along the selected route.' },
+    ],
   },
   {
     route: '/vision',
@@ -121,6 +192,10 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
       'Tap Start Camera (grant camera permission when prompted), then tap Scan Surroundings or Auto-Scan Loop to detect obstacles locally.',
     ],
     controls: ['Start Camera', 'Stop Camera', 'Scan Surroundings', 'Auto-Scan Loop', 'Voice Alerts toggle'],
+    sections: [
+      { id: 'vision-viewport', title: 'Camera Viewport & Controls', summary: 'Start the on-device AI obstacle detector and run manual or continuous scans.' },
+      { id: 'vision-detections', title: 'Live Detections & History', summary: 'Displays detected obstacles with frame position and confidence.' },
+    ],
   },
   {
     route: '/facilities',
@@ -138,9 +213,13 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
     description:
       'Find nearby hospitals, pharmacies, public and accessible toilets, bus stops, railway stations, colleges, restaurants, emergency services, ramps, and elevators using OpenStreetMap Overpass.',
     howToUse: [
-      'Filter by place category, tap Use Current GPS or search an address, then tap Find Nearby Places (Overpass OSM) and select Route to navigate to any result.',
+      'Enter an area or tap Use My GPS, pick a category filter, tap Find Nearby Places, and select Route on any result.',
     ],
-    controls: ['Category filter pills', 'Location search / GPS button', 'Find Nearby Places', 'Route button', 'Add Facility'],
+    controls: ['Area search (#facilities-area-search)', 'Use My GPS', 'Category filter pills', 'Find Nearby Places', 'Route button'],
+    sections: [
+      { id: 'facilities-search', title: 'Area & Category Filter', summary: 'Choose your search city or GPS coordinates and filter by place category.' },
+      { id: 'facilities-list', title: 'Nearby Results & Accessibility Tags', summary: 'Shows place names, addresses, distance, and verified or unknown accessibility status.' },
+    ],
   },
   {
     route: '/sign-language',
@@ -149,8 +228,11 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
     requiresAuth: true,
     description:
       'Quick visual sign-language reference cards for essential, navigation, and emergency phrases.',
-    howToUse: ['Browse phrase cards by category or filter for Essential, Navigation, and Emergency signs.'],
+    howToUse: ['Browse phrase cards by category for Essential, Navigation, and Emergency signs.'],
     controls: ['Category filters', 'Sign step cards'],
+    sections: [
+      { id: 'signs-grid', title: 'Sign Reference Cards', summary: 'Visual step-by-step instructions for helpful travel and emergency signs.' },
+    ],
   },
   {
     route: '/emergency',
@@ -160,9 +242,13 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
     description:
       'High-priority emergency assistance page to manage trusted contacts, compose or speak an emergency message, optionally attach consented GPS location, and open communication cards.',
     howToUse: [
-      'Add trusted contacts first, choose an emergency message template or custom text, toggle GPS sharing if desired, and press Trigger Emergency SOS (includes cancel countdown).',
+      'Add trusted contacts, review the emergency message and GPS sharing toggle, and press Trigger Emergency SOS (with cancel countdown).',
     ],
     controls: ['Trigger Emergency SOS', 'Trusted Contacts form', 'GPS Consent toggle', 'Emergency Card'],
+    sections: [
+      { id: 'sos-trigger', title: 'Emergency Alert Composer', summary: 'Prepare your SOS message, optional location consent, and trigger/cancel countdown.' },
+      { id: 'sos-contacts', title: 'Trusted Contacts Directory', summary: 'Manage emergency contacts authorized for alerts.' },
+    ],
   },
   {
     route: '/reports',
@@ -173,15 +259,21 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
       'Report broken ramps, blocked sidewalks, unsafe crossings, or non-functional elevators so routing scores avoid active hazards.',
     howToUse: ['Choose obstacle category, set location, describe the barrier, and submit (queues offline automatically if needed).'],
     controls: ['Obstacle Category', 'Description', 'GPS / Map Location', 'Photo upload', 'Submit Report'],
+    sections: [
+      { id: 'reports-form', title: 'Report Accessibility Barrier', summary: 'Log a sidewalk hazard, broken ramp, or blocked crossing with optional photo.' },
+    ],
   },
   {
     route: '/history',
     aliases: ['history', 'navigation history', 'past trips', 'saved places'],
     title: 'Navigation History & Saved Places',
     requiresAuth: true,
-    description: 'Review completed accessible trips and launch quick routes to your saved destinations.',
+    description: 'Review completed accessible trips and launch quick routes to saved destinations.',
     howToUse: ['Review past trip metrics or save a frequent address for one-tap route planning.'],
     controls: ['Recent Trips list', 'Saved Destinations form'],
+    sections: [
+      { id: 'history-trips', title: 'Recent Trips & Saved Places', summary: 'Inspect trip distance, scores, and launch saved routes quickly.' },
+    ],
   },
   {
     route: '/settings',
@@ -200,9 +292,15 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
       'Manage your account profile, edit accessibility mode(s), configure voice speed, high contrast, text size, vibration, permissions, and password.',
     howToUse: [
       'Under Accessibility Preferences, tap Edit Preferences to change your accessibility profile(s), then tap Save Changes.',
-      'Toggle Audio Assistance, Visual Banners, Vibration, Text Size, and High Contrast below and save.',
+      'Adjust contrast, text size, audio/visual/vibration alerts, and save.',
     ],
     controls: ['Edit Preferences', 'Save Changes / Cancel', 'Interface toggles', 'Privacy & Permissions', 'Change Password'],
+    sections: [
+      { id: 'settings-account', title: 'Account Info', summary: 'Manage display name and view account sync details.' },
+      { id: 'settings-profiles', title: 'Accessibility Preferences', summary: 'Tap Edit Preferences to choose Deaf, Blind, Non-Speaking, Wheelchair, or Mobility profiles.' },
+      { id: 'settings-interface', title: 'Interface & Alert Toggles', summary: 'Customize contrast, text size, reduced motion, speech speed, and vibration.' },
+      { id: 'settings-privacy', title: 'Privacy & Permissions', summary: 'Review camera, microphone, and GPS permissions and clear local cache or history.' },
+    ],
   },
   {
     route: '/onboarding',
@@ -212,6 +310,9 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
     description: 'Guided accessibility preference setup flow.',
     howToUse: ['Select one or more accessibility profiles or Skip for now, fine-tune alerts, and save.'],
     controls: ['Profile cards', 'Continue', 'Skip for now'],
+    sections: [
+      { id: 'onboarding-wizard', title: 'Guided Accessibility Setup', summary: 'Pick primary accessibility modes and fine-tune preferences.' },
+    ],
   },
   {
     route: '/admin',
@@ -222,6 +323,9 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
     description: 'Administrator-only moderation queue for reports, facilities, user roles, and feedback.',
     howToUse: ['Review pending barrier reports, facilities, and feedback submissions.'],
     controls: ['Reports tab', 'Facilities tab', 'Users tab', 'Feedback tab'],
+    sections: [
+      { id: 'admin-console', title: 'Moderation Console', summary: 'Moderate reports, facilities, user roles, and feedback.' },
+    ],
   },
 ];
 
@@ -243,7 +347,6 @@ export function sanitizeRouteQueryParam(
   if (!queryParam) return null;
   const trimmed = queryParam.trim().slice(0, 140);
   if (!trimmed) return null;
-  // Block any dangerous scheme or HTML injection
   if (/javascript:|data:|<|>|script/i.test(trimmed)) return null;
 
   if (route === '/facilities') {
@@ -331,6 +434,18 @@ export function validateAssistantRouteDecision(params: {
   };
 }
 
+export function validateAccessibilityModesPayload(
+  rawModes: string[] | null | undefined
+): AccessibilityMode[] | null {
+  if (!Array.isArray(rawModes) || rawModes.length === 0) return null;
+  const valid = rawModes
+    .map((m) => m.trim().toUpperCase())
+    .filter((m): m is AccessibilityMode =>
+      VALID_ACCESSIBILITY_MODES.includes(m as AccessibilityMode)
+    );
+  return valid.length > 0 ? [...new Set(valid)] : null;
+}
+
 export function buildPageContextSummary(
   currentPath: string,
   config: ServerAccessibilityConfig,
@@ -362,7 +477,7 @@ export function buildPageContextSummary(
   }
   if (config.activeDisabilities.includes('BLIND')) {
     unavailableHints.push(
-      'User has Blind / Low-Vision profile: give concise, screen-reader-friendly spoken instructions, describe buttons cleanly by label without relying on map visuals, and highlight voice commands & AI camera warnings.'
+      'User has Blind / Low-Vision profile: give concise, screen-reader-friendly spoken instructions, describe controls by exact label without relying on map visuals, and highlight voice & AI camera warnings.'
     );
   }
   if (config.activeDisabilities.includes('DEAF')) {
@@ -372,7 +487,13 @@ export function buildPageContextSummary(
   }
 
   const pageText = page
-    ? `Current Page: ${page.title} (${page.route})\nDescription: ${page.description}\nControls: ${page.controls.join(', ')}\nHow to use: ${page.howToUse.join(' ')}`
+    ? [
+        `Current Page: ${page.title} (${page.route})`,
+        `Purpose: ${page.description}`,
+        `Actual Controls on This Page: ${page.controls.join(', ')}`,
+        `Sections: ${page.sections.map((s) => `${s.title} (${s.summary})`).join(' | ')}`,
+        `How to use: ${page.howToUse.join(' ')}`,
+      ].join('\n')
     : `Current Path: ${currentPath}`;
 
   return [

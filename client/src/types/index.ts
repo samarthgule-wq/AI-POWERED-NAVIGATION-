@@ -331,6 +331,53 @@ export interface ReverseGeocodeResult {
   source: 'NOMINATIM_OSM' | 'COORDINATE_FALLBACK';
 }
 
+export type NaviActionType =
+  | 'navigateToPage'
+  | 'setDestination'
+  | 'setStartingLocation'
+  | 'startNavigation'
+  | 'openSettings'
+  | 'updateAccessibilityProfile'
+  | 'openCamera'
+  | 'openSOS'
+  | 'logout'
+  | 'explainCurrentPage'
+  | 'focusDestinationField'
+  | 'none';
+
+export type GeminiHealthCode =
+  | 'READY'
+  | 'MISSING_API_KEY'
+  | 'INVALID_API_KEY'
+  | 'MODEL_UNAVAILABLE'
+  | 'QUOTA_EXCEEDED'
+  | 'NETWORK_FAILURE'
+  | 'AUTHENTICATION_FAILURE'
+  | 'SERVER_ERROR';
+
+export interface GeminiHealthStatus {
+  configured: boolean;
+  reachable: boolean;
+  status: GeminiHealthCode;
+  model: string;
+  message: string;
+  misconfiguredModelEnv?: boolean;
+  checkedAt: string;
+}
+
+export interface NaviStructuredAction {
+  type: NaviActionType;
+  route: string | null;
+  targetUrl: string | null;
+  destination?: string | null;
+  origin?: string | null;
+  category?: string | null;
+  modes?: AccessibilityMode[] | null;
+  autoSearch?: boolean;
+  requiresConfirmation: boolean;
+  confirmationPrompt?: string | null;
+}
+
 export interface AssistantChatResponse {
   reply: string;
   intent:
@@ -341,6 +388,7 @@ export interface AssistantChatResponse {
     | 'FIND_NEARBY'
     | 'ACTIVATE_VOICE_GUIDANCE'
     | 'ANSWER_QUESTION';
+  action?: NaviStructuredAction;
   targetRoute: string | null;
   targetUrl: string | null;
   followUpSuggestions: string[];

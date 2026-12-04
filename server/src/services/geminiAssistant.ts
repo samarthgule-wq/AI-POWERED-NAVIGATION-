@@ -1,11 +1,14 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
 import { env } from '../config/env.js';
-import { PublicUser } from '../types/domain.js';
+import { AccessibilityMode, PublicUser } from '../types/domain.js';
 import { buildServerAccessibilityConfig } from './accessibilityConfig.js';
 import {
+  ALLOWED_NAVI_ACTIONS,
   buildPageContextSummary,
+  NaviActionType,
   PAGE_REGISTRY,
+  validateAccessibilityModesPayload,
   validateAssistantRouteDecision,
 } from './pageRegistry.js';
 
@@ -18,11 +21,51 @@ export type AssistantIntent =
   | 'ACTIVATE_VOICE_GUIDANCE'
   | 'ANSWER_QUESTION';
 
+export type GeminiHealthCode =
+  | 'READY'
+  | 'MISSING_API_KEY'
+  | 'INVALID_API_KEY'
+  | 'MODEL_UNAVAILABLE'
+  | 'QUOTA_EXCEEDED'
+  | 'NETWORK_FAILURE'
+  | 'AUTHENTICATION_FAILURE'
+  | 'SERVER_ERROR';
+
+export interface GeminiHealthStatus {
+  configured: boolean;
+  reachable: boolean;
+  status: GeminiHealthCode;
+  model: string;
+  message: string;
+  misconfiguredModelEnv?: boolean;
+  checkedAt: string;
+}
+
+export interface NaviStructuredAction {
+  type: NaviActionType;
+  route: string | null;
+  targetUrl: string | null;
+  destination?: string | null;
+  origin?: string | null;
+  category?: string | null;
+  modes?: AccessibilityMode[] | null;
+  autoSearch?: boolean;
+  requiresConfirmation: boolean;
+  confirmationPrompt?: string | null;
+}
+
 export interface AssistantTurnInput {
   message: string;
   currentPath: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   user: PublicUser;
+  uiState?: {
+    hasOrigin?: boolean;
+    originLabel?: string;
+    hasDestination?: boolean;
+    destinationLabel?: string;
+    hasActiveRoute?: boolean;
+  };
   clientCapabilities?: {
     speechRecognitionSupported?: boolean;
     speechSynthesisSupported?: boolean;
@@ -33,6 +76,7 @@ export interface AssistantTurnInput {
 export interface AssistantTurnResponse {
   reply: string;
   intent: AssistantIntent;
+  action: NaviStructuredAction;
   targetRoute: string | null;
   targetUrl: string | null;
   followUpSuggestions: string[];
@@ -42,12 +86,12 @@ export interface AssistantTurnResponse {
 
 export class AssistantServiceError extends Error {
   statusCode: number;
-  code: string;
+  code: GeminiHealthCode | 'INVALID_AI_RESPONSE';
   retryable: boolean;
 
   constructor(
     statusCode: number,
-    code: string,
+    code: GeminiHealthCode | 'INVALID_AI_RESPONSE',
     message: string,
     retryable = false
   ) {
@@ -70,9 +114,30 @@ const rawGeminiResponseSchema = z.object({
       'ACTIVATE_VOICE_GUIDANCE',
       'ANSWER_QUESTION',
     ])
-    .default('ANSWER_QUESTION'),
+    .catch('ANSWER_QUESTION'),
+  actionType: z
+    .enum([
+      'navigateToPage',
+      'setDestination',
+      'setStartingLocation',
+      'startNavigation',
+      'openSettings',
+      'updateAccessibilityProfile',
+      'openCamera',
+      'openSOS',
+      'logout',
+      'explainCurrentPage',
+      'focusDestinationField',
+      'none',
+    ])
+    .optional(),
   targetRoute: z.string().max(120).nullable().optional(),
   queryParam: z.string().max(140).nullable().optional(),
+  destination: z.string().max(180).nullable().optional(),
+  origin: z.string().max(180).nullable().optional(),
+  modes: z.array(z.string().max(30)).max(6).nullable().optional(),
+  requiresConfirmation: z.boolean().optional(),
+  confirmationPrompt: z.string().max(260).nullable().optional(),
   followUpSuggestions: z.array(z.string().max(90)).max(4).optional(),
 });
 
@@ -82,6 +147,250 @@ export type GeminiInvoker = (params: {
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
   abortSignal: AbortSignal;
 }) => Promise<string | { text: string; usedModel: string }>;
+
+export type GeminiHealthProbe = (params: {
+  apiKey: string;
+  model: string;
+  abortSignal: AbortSignal;
+}) => Promise<{ ok: true; usedModel: string }>;
+
+const HEALTH_SUCCESS_TTL_MS = 60_000;
+const HEALTH_ERROR_TTL_MS = 15_000;
+let cachedHealth: { expiresAt: number; value: GeminiHealthStatus } | null = null;
+
+export function clearGeminiHealthCache(): void {
+  cachedHealth = null;
+}
+
+export function classifyGeminiUpstreamError(err: unknown): AssistantServiceError {
+  if (err instanceof AssistantServiceError) return err;
+
+  const errName = err instanceof Error ? err.name : '';
+  const errMsg = err instanceof Error ? err.message : String(err);
+  const lower = errMsg.toLowerCase();
+  const status =
+    typeof (err as { status?: unknown })?.status === 'number'
+      ? (err as { status: number }).status
+      : 0;
+
+  if (
+    errName === 'AbortError' ||
+    /abort|timed out|timeout|econnrefused|enotfound|etimedout|network|fetch failed/i.test(
+      lower
+    )
+  ) {
+    return new AssistantServiceError(
+      504,
+      'NETWORK_FAILURE',
+      'Could not reach Google Gemini service due to a network timeout or connection failure. Please retry.',
+      true
+    );
+  }
+
+  if (
+    status === 400 &&
+    (/api[_ ]?key/i.test(lower) || /invalid argument/i.test(lower))
+  ) {
+    return new AssistantServiceError(
+      502,
+      'INVALID_API_KEY',
+      'The backend GEMINI_API_KEY is invalid. Update GEMINI_API_KEY in your server environment variables.',
+      false
+    );
+  }
+
+  if (status === 403 || /api[_ ]?key.*(invalid|expired|disabled)/i.test(lower)) {
+    return new AssistantServiceError(
+      502,
+      'INVALID_API_KEY',
+      'The backend GEMINI_API_KEY was rejected or lacks permission for Gemini API.',
+      false
+    );
+  }
+
+  if (status === 401 || /unauthenticated|unauthorized/i.test(lower)) {
+    return new AssistantServiceError(
+      502,
+      'AUTHENTICATION_FAILURE',
+      'Authentication failed when contacting Google Gemini service.',
+      false
+    );
+  }
+
+  if (
+    status === 429 ||
+    /rate limit|quota|resource_exhausted|429/i.test(lower)
+  ) {
+    return new AssistantServiceError(
+      429,
+      'QUOTA_EXCEEDED',
+      'Gemini API quota or rate limit exceeded. Please wait a moment and try again.',
+      true
+    );
+  }
+
+  if (
+    status === 404 ||
+    /not found|not supported for generatecontent|no longer available/i.test(lower)
+  ) {
+    return new AssistantServiceError(
+      503,
+      'MODEL_UNAVAILABLE',
+      `Selected Gemini model (${env.geminiModel}) is currently unavailable for this API key.`,
+      false
+    );
+  }
+
+  return new AssistantServiceError(
+    502,
+    'SERVER_ERROR',
+    'Gemini AI service returned a server error right now. Please try again in a moment.',
+    true
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getCandidateModels(preferredModel: string): string[] {
+  return [
+    ...new Set([
+      preferredModel,
+      'gemini-3.5-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-2.5-flash',
+    ]),
+  ];
+}
+
+async function defaultGeminiHealthProbe(params: {
+  apiKey: string;
+  model: string;
+  abortSignal: AbortSignal;
+}): Promise<{ ok: true; usedModel: string }> {
+  const ai = new GoogleGenAI({ apiKey: params.apiKey });
+  const candidates = getCandidateModels(params.model);
+  let lastErr: unknown = null;
+
+  for (const modelName of candidates) {
+    try {
+      await ai.models.generateContent({
+        model: modelName,
+        contents: 'OK',
+        config: {
+          maxOutputTokens: 8,
+          ...(modelName.includes('2.5')
+            ? { thinkingConfig: { thinkingBudget: 0 } }
+            : {}),
+          abortSignal: params.abortSignal,
+        },
+      });
+      return { ok: true, usedModel: modelName };
+    } catch (err) {
+      lastErr = err;
+      const classified = classifyGeminiUpstreamError(err);
+      const isTransientOrModel =
+        classified.code === 'MODEL_UNAVAILABLE' ||
+        classified.code === 'SERVER_ERROR';
+      if (isTransientOrModel && modelName !== candidates[candidates.length - 1]) {
+        continue;
+      }
+      throw classified;
+    }
+  }
+  throw classifyGeminiUpstreamError(lastErr);
+}
+
+export async function verifyGeminiHealth(options?: {
+  forceRefresh?: boolean;
+  probe?: GeminiHealthProbe;
+}): Promise<GeminiHealthStatus> {
+  if (
+    !options?.forceRefresh &&
+    !options?.probe &&
+    cachedHealth &&
+    Date.now() < cachedHealth.expiresAt
+  ) {
+    return cachedHealth.value;
+  }
+
+  const nowIso = new Date().toISOString();
+  if (!env.geminiApiKey) {
+    const missingStatus: GeminiHealthStatus = {
+      configured: false,
+      reachable: false,
+      status: 'MISSING_API_KEY',
+      model: env.geminiModel,
+      misconfiguredModelEnv: env.geminiModelMisconfigured,
+      message: env.geminiModelMisconfigured
+        ? 'GEMINI_API_KEY is missing in backend environment variables (and GEMINI_MODEL contains an invalid value — check that your API key is placed in GEMINI_API_KEY, not GEMINI_MODEL).'
+        : 'GEMINI_API_KEY is not configured in backend environment variables.',
+      checkedAt: nowIso,
+    };
+    if (!options?.probe) {
+      cachedHealth = {
+        value: missingStatus,
+        expiresAt: Date.now() + HEALTH_ERROR_TTL_MS,
+      };
+    }
+    return missingStatus;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  const probeFn = options?.probe ?? defaultGeminiHealthProbe;
+
+  try {
+    const res = await probeFn({
+      apiKey: env.geminiApiKey,
+      model: env.geminiModel,
+      abortSignal: controller.signal,
+    });
+    const readyStatus: GeminiHealthStatus = {
+      configured: true,
+      reachable: true,
+      status: 'READY',
+      model: res.usedModel,
+      misconfiguredModelEnv: env.geminiModelMisconfigured,
+      message: `NAVI Gemini service (${res.usedModel}) is configured and verified.`,
+      checkedAt: nowIso,
+    };
+    if (!options?.probe) {
+      cachedHealth = {
+        value: readyStatus,
+        expiresAt: Date.now() + HEALTH_SUCCESS_TTL_MS,
+      };
+    }
+    return readyStatus;
+  } catch (err) {
+    const classified = classifyGeminiUpstreamError(err);
+    const failedStatus: GeminiHealthStatus = {
+      configured:
+        classified.code !== 'INVALID_API_KEY' &&
+        classified.code !== 'MISSING_API_KEY',
+      reachable: false,
+      status:
+        classified.code === 'INVALID_AI_RESPONSE'
+          ? 'SERVER_ERROR'
+          : classified.code,
+      model: env.geminiModel,
+      misconfiguredModelEnv: env.geminiModelMisconfigured,
+      message: classified.message,
+      checkedAt: nowIso,
+    };
+    if (!options?.probe) {
+      cachedHealth = {
+        value: failedStatus,
+        expiresAt: Date.now() + HEALTH_ERROR_TTL_MS,
+      };
+    }
+    return failedStatus;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function defaultGeminiInvoker(params: {
   model: string;
@@ -93,111 +402,152 @@ async function defaultGeminiInvoker(params: {
     throw new AssistantServiceError(
       503,
       'MISSING_API_KEY',
-      'Gemini AI assistant is not configured on the server (GEMINI_API_KEY missing).',
+      env.geminiModelMisconfigured
+        ? 'GEMINI_API_KEY is missing (check Render Environment Variables: put your key in GEMINI_API_KEY and set GEMINI_MODEL to gemini-3.5-flash).'
+        : 'Gemini AI assistant is not configured yet. Add GEMINI_API_KEY to the backend environment variables.',
       false
     );
   }
 
   const ai = new GoogleGenAI({ apiKey: env.geminiApiKey });
-  const candidateModels = [
-    ...new Set([
-      params.model,
-      'gemini-3.5-flash',
-      'gemini-3.5-flash-lite',
-      'gemini-3.8-flash',
-      'gemini-2.5-flash',
-    ]),
-  ];
+  const candidateModels = getCandidateModels(params.model);
 
   let lastErr: unknown = null;
   for (const modelName of candidateModels) {
-    try {
-      const response = await ai.models.generateContent({
-        model: modelName,
-        contents: params.contents,
-        config: {
-          systemInstruction: params.systemInstruction,
-          temperature: 0.3,
-          maxOutputTokens: 1024,
-          ...(modelName.includes('2.5')
-            ? { thinkingConfig: { thinkingBudget: 0 } }
-            : {}),
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reply: {
-                type: Type.STRING,
-                description:
-                  'Clear, friendly, step-by-step response tailored to the user accessibility profile and current page.',
+    // At most 1 controlled retry for transient 503/network on the primary model
+    const maxAttempts = modelName === params.model ? 2 : 1;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: params.contents,
+          config: {
+            systemInstruction: params.systemInstruction,
+            temperature: 0.25,
+            maxOutputTokens: 1024,
+            ...(modelName.includes('2.5')
+              ? { thinkingConfig: { thinkingBudget: 0 } }
+              : {}),
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                reply: {
+                  type: Type.STRING,
+                  description:
+                    'Clear, concise response tailored to the user accessibility profile and current page.',
+                },
+                intent: {
+                  type: Type.STRING,
+                  enum: [
+                    'NAVIGATE',
+                    'SEARCH_DESTINATION',
+                    'EXPLAIN_PAGE',
+                    'ACCESSIBILITY_HELP',
+                    'FIND_NEARBY',
+                    'ACTIVATE_VOICE_GUIDANCE',
+                    'ANSWER_QUESTION',
+                  ],
+                },
+                actionType: {
+                  type: Type.STRING,
+                  enum: ALLOWED_NAVI_ACTIONS,
+                  description: 'Structured NAVI application action to execute.',
+                },
+                targetRoute: {
+                  type: Type.STRING,
+                  nullable: true,
+                  description:
+                    'Exact registered route path when navigating (/routes, /navigate, /dashboard, /vision, /facilities, /settings, /emergency, /reports, /history, /sign-language, /auth, /register). Null otherwise.',
+                },
+                queryParam: {
+                  type: Type.STRING,
+                  nullable: true,
+                  description:
+                    'Optional category for /facilities (HOSPITAL, PHARMACY, ACCESSIBLE_RESTROOM, PUBLIC_TOILET, BUS_STOP, RAILWAY_STATION, COLLEGE, RESTAURANT, EMERGENCY_SERVICE).',
+                },
+                destination: {
+                  type: Type.STRING,
+                  nullable: true,
+                  description:
+                    'Exact place name/address extracted when actionType is setDestination.',
+                },
+                origin: {
+                  type: Type.STRING,
+                  nullable: true,
+                  description:
+                    'Exact starting point or "CURRENT_GPS" when actionType is setStartingLocation.',
+                },
+                modes: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                  nullable: true,
+                  description:
+                    'Optional target AccessibilityMode codes when actionType is updateAccessibilityProfile.',
+                },
+                requiresConfirmation: {
+                  type: Type.BOOLEAN,
+                  description:
+                    'True for sensitive actions (logout, updateAccessibilityProfile, openSOS dispatch).',
+                },
+                confirmationPrompt: {
+                  type: Type.STRING,
+                  nullable: true,
+                  description: 'Short confirmation question shown before executing sensitive action.',
+                },
+                followUpSuggestions: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                  description: '2 to 3 concise follow-up quick-reply options.',
+                },
               },
-              intent: {
-                type: Type.STRING,
-                enum: [
-                  'NAVIGATE',
-                  'SEARCH_DESTINATION',
-                  'EXPLAIN_PAGE',
-                  'ACCESSIBILITY_HELP',
-                  'FIND_NEARBY',
-                  'ACTIVATE_VOICE_GUIDANCE',
-                  'ANSWER_QUESTION',
-                ],
-              },
-              targetRoute: {
-                type: Type.STRING,
-                nullable: true,
-                description:
-                  'Exact allowed NAVIGUIDE AI route path to open ONLY when user asked to go/open/navigate/find nearby, else null.',
-              },
-              queryParam: {
-                type: Type.STRING,
-                nullable: true,
-                description:
-                  'Optional destination query for /routes (e.g. "Civic Hospital") or FacilityCategory for /facilities (e.g. "HOSPITAL", "ACCESSIBLE_RESTROOM", "PHARMACY", "BUS_STOP").',
-              },
-              followUpSuggestions: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: '2 to 3 concise follow-up quick-reply options for the user.',
-              },
+              required: ['reply', 'intent', 'actionType', 'followUpSuggestions'],
             },
-            required: ['reply', 'intent', 'followUpSuggestions'],
+            abortSignal: params.abortSignal,
           },
-          abortSignal: params.abortSignal,
-        },
-      });
+        });
 
-      const text = response.text;
-      if (!text || !text.trim()) {
-        throw new AssistantServiceError(
-          502,
-          'INVALID_AI_RESPONSE',
-          'Gemini returned an empty response. Please try again.',
-          true
-        );
+        const text = response.text;
+        if (!text || !text.trim()) {
+          throw new AssistantServiceError(
+            502,
+            'INVALID_AI_RESPONSE',
+            'NAVI received an empty response from Gemini. Please retry.',
+            true
+          );
+        }
+        return { text, usedModel: modelName };
+      } catch (err) {
+        lastErr = err;
+        const classified = classifyGeminiUpstreamError(err);
+
+        if (
+          classified.code === 'INVALID_API_KEY' ||
+          classified.code === 'AUTHENTICATION_FAILURE' ||
+          classified.code === 'MISSING_API_KEY'
+        ) {
+          throw classified;
+        }
+
+        if (attempt < maxAttempts && (classified.code === 'SERVER_ERROR' || classified.code === 'NETWORK_FAILURE')) {
+          await sleep(350);
+          continue;
+        }
+
+        const shouldFailoverModel =
+          classified.code === 'MODEL_UNAVAILABLE' ||
+          classified.code === 'SERVER_ERROR' ||
+          classified.code === 'QUOTA_EXCEEDED';
+
+        if (shouldFailoverModel && modelName !== candidateModels[candidateModels.length - 1]) {
+          break; // try next model
+        }
+        throw classified;
       }
-      return { text, usedModel: modelName };
-    } catch (err) {
-      lastErr = err;
-      const errMsg = err instanceof Error ? err.message : String(err);
-      const status =
-        typeof (err as { status?: unknown })?.status === 'number'
-          ? (err as { status: number }).status
-          : 0;
-      const shouldFailover =
-        status === 404 ||
-        status === 503 ||
-        /not found|not supported for generateContent|high demand|UNAVAILABLE/i.test(
-          errMsg
-        );
-      if (shouldFailover && modelName !== candidateModels[candidateModels.length - 1]) {
-        continue;
-      }
-      throw err;
     }
   }
 
-  throw lastErr;
+  throw classifyGeminiUpstreamError(lastErr);
 }
 
 function buildSystemInstruction(input: AssistantTurnInput): string {
@@ -215,32 +565,53 @@ function buildSystemInstruction(input: AssistantTurnInput): string {
     .map((p) => `- ${p.route}: ${p.title} — ${p.description}`)
     .join('\n');
 
-  const capLines = [
-    `Browser Speech Recognition available: ${
-      input.clientCapabilities?.speechRecognitionSupported ? 'yes' : 'no'
-    }`,
-    `Browser Speech Synthesis available: ${
-      input.clientCapabilities?.speechSynthesisSupported ? 'yes' : 'no'
-    }`,
+  const uiLines = [
+    `Speech Recognition supported: ${input.clientCapabilities?.speechRecognitionSupported ? 'yes' : 'no'}`,
+    `Speech Synthesis supported: ${input.clientCapabilities?.speechSynthesisSupported ? 'yes' : 'no'}`,
     `GPS Permission: ${input.clientCapabilities?.geolocationPermission ?? 'unknown'}`,
+    input.uiState?.hasOrigin ? `Origin already set (${input.uiState.originLabel ?? 'set'})` : 'Origin not yet set',
+    input.uiState?.hasDestination ? `Destination already set (${input.uiState.destinationLabel ?? 'set'})` : 'Destination empty',
+    `Active Live Navigation route loaded: ${input.uiState?.hasActiveRoute ? 'yes' : 'no'}`,
   ].join(' | ');
 
   return [
-    `You are NAVIGUIDE AI Assistant helping ${firstName}.`,
-    'SECURITY & ACCURACY RULES:',
-    '1. NEVER invent routes, URLs, or features that do not exist in the Allowed Pages list.',
-    '2. NEVER claim an unverified route, road, ramp, or facility is accessible.',
-    '3. ONLY set targetRoute when the user clearly intends to open/go to a page, search a destination (/routes), or find nearby facilities (/facilities). Otherwise set targetRoute to null.',
-    '4. Never give instructions for features that conflict with the user accessibility profile.',
-    '5. Keep replies clear, supportive, concise (2-5 sentences or short numbered steps), and strictly in plain text inside JSON.',
+    `You are NAVI, the intelligent accessibility-aware application voice assistant inside NAVIGUIDE AI helping ${firstName}.`,
+    'SECURITY, ACCURACY & ACTION RULES:',
+    '1. NEVER invent routes, UI controls, scripts, or accessibility claims. Only use Registered Pages and Allowed Actions.',
+    '2. DESTINATION RULE: If user asks to go/take me/navigate to a specific place (e.g. "Take me to City Centre Mall Mangaluru"), ALWAYS set actionType="setDestination", targetRoute="/routes", destination="<exact place name>", and keep origin UNTOUCHED (null). Never automatically set actionType="startNavigation" unless the user explicitly says "start live navigation" or "start walking".',
+    '3. PAGE EXPLANATION RULE: If user asks "What is this page?" or "Explain this page", set actionType="explainCurrentPage", intent="EXPLAIN_PAGE", targetRoute=null, and explain the ACTUAL sections and controls of Current Page.',
+    '4. PAGE NAVIGATION RULE: Open /routes for navigation planning ("open navigation", "go to routes"), /navigate for active guidance, /vision for camera, /facilities for nearby places/hospitals, /settings for accessibility preferences, /emergency for SOS.',
+    '5. DESTINATION FIELD FOCUS: If user asks "Take me to the destination field", set actionType="focusDestinationField", targetRoute="/routes".',
+    '6. SENSITIVE ACTIONS: For "logout", "updateAccessibilityProfile", or "openSOS", ALWAYS set requiresConfirmation=true and provide confirmationPrompt.',
+    '7. ADAPT TO USER ACCESSIBILITY PROFILE: Never require microphone in NON_SPEAKING mode, never rely on audio-only cues in DEAF mode, prioritize clear spoken guidance in BLIND mode, and never promise a street is wheelchair accessible without verified OSM/community data.',
     '',
     'CURRENT APPLICATION CONTEXT:',
     contextBlock,
-    `Client Device Capabilities: ${capLines}`,
+    `UI & Device State: ${uiLines}`,
     '',
     'REGISTERED PAGES:',
     validRouteDocs,
   ].join('\n');
+}
+
+function inferActionType(
+  rawAction: NaviActionType | undefined,
+  intent: AssistantIntent,
+  targetRoute: string | null,
+  destination?: string | null
+): NaviActionType {
+  if (rawAction && ALLOWED_NAVI_ACTIONS.includes(rawAction)) {
+    return rawAction;
+  }
+  if (destination && (intent === 'SEARCH_DESTINATION' || targetRoute === '/routes')) {
+    return 'setDestination';
+  }
+  if (intent === 'EXPLAIN_PAGE') return 'explainCurrentPage';
+  if (targetRoute === '/vision') return 'openCamera';
+  if (targetRoute === '/emergency') return 'openSOS';
+  if (targetRoute === '/settings') return 'openSettings';
+  if (targetRoute) return 'navigateToPage';
+  return 'none';
 }
 
 export async function processAssistantTurn(
@@ -251,7 +622,9 @@ export async function processAssistantTurn(
     throw new AssistantServiceError(
       503,
       'MISSING_API_KEY',
-      'Gemini AI assistant is not configured yet. Add GEMINI_API_KEY to the backend environment variables.',
+      env.geminiModelMisconfigured
+        ? 'Gemini API key is missing: GEMINI_API_KEY is empty in Render environment variables (note: GEMINI_MODEL had an invalid non-model value).'
+        : 'Gemini AI assistant is not configured yet. Add GEMINI_API_KEY to the backend environment variables.',
       false
     );
   }
@@ -288,39 +661,7 @@ export async function processAssistantTurn(
       usedModel = invoked.usedModel || env.geminiModel;
     }
   } catch (err) {
-    if (err instanceof AssistantServiceError) throw err;
-
-    const errName = err instanceof Error ? err.name : '';
-    const errMsg = err instanceof Error ? err.message : String(err);
-    const statusMatch =
-      typeof (err as { status?: unknown })?.status === 'number'
-        ? ((err as { status: number }).status)
-        : 0;
-
-    if (errName === 'AbortError' || /abort|timed out|timeout/i.test(errMsg)) {
-      throw new AssistantServiceError(
-        504,
-        'AI_TIMEOUT',
-        'The AI assistant took too long to respond. Please tap Retry.',
-        true
-      );
-    }
-
-    if (statusMatch === 429 || /rate limit|quota|resource_exhausted|429/i.test(errMsg)) {
-      throw new AssistantServiceError(
-        429,
-        'AI_RATE_LIMITED',
-        'AI assistant usage limit reached temporarily. Please wait a moment and try again.',
-        true
-      );
-    }
-
-    throw new AssistantServiceError(
-      502,
-      'GEMINI_UPSTREAM_ERROR',
-      'Could not reach Gemini AI service right now. Please try again in a moment.',
-      true
-    );
+    throw classifyGeminiUpstreamError(err);
   } finally {
     clearTimeout(timeout);
   }
@@ -339,7 +680,7 @@ export async function processAssistantTurn(
     throw new AssistantServiceError(
       502,
       'INVALID_AI_RESPONSE',
-      'AI assistant returned an unreadable response. Please try again.',
+      'NAVI received an unreadable response from Gemini. Please try again.',
       true
     );
   }
@@ -349,34 +690,95 @@ export async function processAssistantTurn(
     throw new AssistantServiceError(
       502,
       'INVALID_AI_RESPONSE',
-      'AI assistant returned an unexpected format. Please try again.',
+      'NAVI received an unexpected response format. Please try again.',
       true
     );
   }
 
   const aiData = validated.data;
+  const cleanDestination = aiData.destination?.trim() || null;
+  const cleanOrigin = aiData.origin?.trim() || null;
+  const validModes = validateAccessibilityModesPayload(aiData.modes);
+
+  let actionType = inferActionType(
+    aiData.actionType,
+    aiData.intent,
+    aiData.targetRoute ?? null,
+    cleanDestination
+  );
+
+  // Determine canonical targetRoute for actionType
+  let requestedRoute = aiData.targetRoute ?? null;
+  if (actionType === 'setDestination' || actionType === 'focusDestinationField' || actionType === 'setStartingLocation') {
+    requestedRoute = '/routes';
+  } else if (actionType === 'openCamera') {
+    requestedRoute = '/vision';
+  } else if (actionType === 'openSOS') {
+    requestedRoute = '/emergency';
+  } else if (actionType === 'openSettings') {
+    requestedRoute = '/settings';
+  } else if (actionType === 'startNavigation') {
+    requestedRoute = input.uiState?.hasActiveRoute ? '/navigate' : '/routes';
+  } else if (actionType === 'logout' || actionType === 'explainCurrentPage' || actionType === 'none') {
+    requestedRoute = null;
+  }
+
+  // Note: When setting destination explicitly via action, keep /routes cleanly without forcing duplicate ?q=
   const routeCheck = validateAssistantRouteDecision({
-    targetRoute: aiData.targetRoute ?? null,
-    queryParam: aiData.queryParam ?? null,
+    targetRoute: requestedRoute,
+    queryParam:
+      actionType === 'setDestination' ? null : (aiData.queryParam ?? null),
     isAuthenticated: true,
     userRole: input.user.role,
   });
 
   let finalReply = aiData.reply.trim();
-  if (aiData.targetRoute && !routeCheck.allowed && routeCheck.blockedReason) {
+  if (requestedRoute && !routeCheck.allowed && routeCheck.blockedReason) {
     finalReply = `${finalReply} (${routeCheck.blockedReason})`;
+    actionType = 'none';
   }
+
+  // Always enforce confirmation for sensitive actions regardless of AI flag
+  const sensitiveAction =
+    actionType === 'logout' ||
+    actionType === 'updateAccessibilityProfile' ||
+    actionType === 'openSOS';
+  const requiresConfirmation =
+    sensitiveAction || Boolean(aiData.requiresConfirmation);
+
+  const defaultConfirmPrompts: Partial<Record<NaviActionType, string>> = {
+    logout: 'Are you sure you want to log out of your NAVIGUIDE AI account?',
+    updateAccessibilityProfile: `Confirm updating your accessibility profile to ${(validModes ?? []).join(', ') || 'selected preferences'}?`,
+    openSOS: 'Open Emergency SOS assistance right now?',
+  };
+
+  const finalAction: NaviStructuredAction = {
+    type: actionType,
+    route: routeCheck.allowed ? routeCheck.finalRoute : null,
+    targetUrl: routeCheck.allowed ? routeCheck.finalUrl : null,
+    destination: actionType === 'setDestination' ? cleanDestination : null,
+    origin: actionType === 'setStartingLocation' ? cleanOrigin : null,
+    category: aiData.queryParam ?? null,
+    modes: actionType === 'updateAccessibilityProfile' ? validModes : null,
+    autoSearch: actionType === 'setDestination' && Boolean(cleanDestination),
+    requiresConfirmation,
+    confirmationPrompt: requiresConfirmation
+      ? aiData.confirmationPrompt?.trim() || defaultConfirmPrompts[actionType] || 'Confirm this action?'
+      : null,
+  };
 
   const shouldSpeak =
     config.capabilities.spokenAlerts !== 'disabled' &&
     !config.activeDisabilities.includes('DEAF') &&
-    (input.user.preferences.voiceInstructions || config.activeDisabilities.includes('BLIND'));
+    (input.user.preferences.voiceInstructions ||
+      config.activeDisabilities.includes('BLIND'));
 
   return {
     reply: finalReply,
     intent: aiData.intent,
-    targetRoute: routeCheck.allowed ? routeCheck.finalRoute : null,
-    targetUrl: routeCheck.allowed ? routeCheck.finalUrl : null,
+    action: finalAction,
+    targetRoute: finalAction.route,
+    targetUrl: finalAction.targetUrl,
     followUpSuggestions: (aiData.followUpSuggestions ?? []).slice(0, 3),
     shouldSpeak,
     model: usedModel,

@@ -286,7 +286,7 @@ export function FacilitiesPage() {
       subtitle="Search hospitals, pharmacies, toilets, transit stops, colleges, restaurants, ramps & elevators near you."
     >
       <div className="space-y-6">
-        <Card variant="elevated" className="space-y-4">
+        <Card variant="elevated" data-navi-section="facilities-search" className="space-y-4">
           {/* Search Area or Use Current GPS */}
           <div className="grid md:grid-cols-12 gap-3 items-end pb-3 border-b border-[var(--border-subtle)]">
             <div className="md:col-span-8">
@@ -556,7 +556,7 @@ export function FacilitiesPage() {
         </Card>
 
         {facilitiesQuery.isLoading ? (
-          <div className="grid md:grid-cols-2 gap-4">
+          <div data-navi-section="facilities-list" className="grid md:grid-cols-2 gap-4">
             <Skeleton className="h-44" />
             <Skeleton className="h-44" />
           </div>
@@ -567,7 +567,7 @@ export function FacilitiesPage() {
             description="Switch categories above, tap Sync OSM Nearby, or add a verified accessible facility."
           />
         ) : (
-        <div className="grid md:grid-cols-2 gap-4">
+        <div data-navi-section="facilities-list" className="grid md:grid-cols-2 gap-4">
           {combinedFacilities.map((fac) => {
             const distMeters = userCoords
               ? haversineDistanceMeters(

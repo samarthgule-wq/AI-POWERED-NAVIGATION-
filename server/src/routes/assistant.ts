@@ -1,24 +1,25 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { env } from '../config/env.js';
 import { getDb } from '../db/client.js';
-import { AuthenticatedRequest, requireAuth } from '../middleware/auth.js';
+import { AuthenticatedRequest, optionalAuth, requireAuth } from '../middleware/auth.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
 import {
   AssistantServiceError,
   processAssistantTurn,
+  verifyGeminiHealth,
 } from '../services/geminiAssistant.js';
-import { PAGE_REGISTRY } from '../services/pageRegistry.js';
+import { ALLOWED_NAVI_ACTIONS, PAGE_REGISTRY } from '../services/pageRegistry.js';
 
 const router = Router();
 
 const assistantLimiter = createRateLimiter({
   name: 'assistant-chat',
   windowMs: 60_000,
-  maxRequests: 20,
+  maxRequests: 25,
   keyByUser: true,
-  message: 'AI assistant request limit reached for this minute. Please pause briefly and try again.',
+  message:
+    'NAVI request limit reached for this minute. Please pause briefly and try again.',
 });
 
 const chatSchema = z.object({
@@ -33,6 +34,15 @@ const chatSchema = z.object({
     )
     .max(12)
     .optional(),
+  uiState: z
+    .object({
+      hasOrigin: z.boolean().optional(),
+      originLabel: z.string().max(160).optional(),
+      hasDestination: z.boolean().optional(),
+      destinationLabel: z.string().max(160).optional(),
+      hasActiveRoute: z.boolean().optional(),
+    })
+    .optional(),
   clientCapabilities: z
     .object({
       speechRecognitionSupported: z.boolean().optional(),
@@ -44,13 +54,32 @@ const chatSchema = z.object({
     .optional(),
 });
 
+// Public / health probe for verifying real Gemini connectivity without leaking API keys
+router.get('/health', optionalAuth, async (req: AuthenticatedRequest, res) => {
+  const forceRefresh = req.query.refresh === '1';
+  const health = await verifyGeminiHealth({ forceRefresh });
+  res.json({
+    service: 'navi-ai-assistant',
+    ...health,
+  });
+});
+
 router.use(requireAuth);
 
-router.get('/status', (req: AuthenticatedRequest, res) => {
+router.get('/status', async (req: AuthenticatedRequest, res) => {
   const isAdmin = req.auth?.role === 'ADMIN';
+  const forceRefresh = req.query.refresh === '1';
+  const health = await verifyGeminiHealth({ forceRefresh });
   res.json({
-    configured: Boolean(env.geminiApiKey),
-    model: env.geminiModel,
+    assistantName: 'NAVI',
+    configured: health.configured && health.reachable,
+    envKeyPresent: health.configured,
+    reachable: health.reachable,
+    status: health.status,
+    message: health.message,
+    model: health.model,
+    checkedAt: health.checkedAt,
+    allowedActions: ALLOWED_NAVI_ACTIONS,
     allowedRoutes: PAGE_REGISTRY.filter((p) => !p.requiresAdmin || isAdmin).map(
       (p) => ({
         route: p.route,
@@ -77,12 +106,16 @@ router.post(
         currentPath: data.currentPath,
         history: data.history,
         user,
+        uiState: data.uiState,
         clientCapabilities: data.clientCapabilities,
       });
 
       res.json(result);
     } catch (err) {
       if (err instanceof AssistantServiceError) {
+        console.warn(
+          `[NAVI Assistant Error] code=${err.code} status=${err.statusCode} userId=${req.auth?.userId ?? 'unknown'}`
+        );
         res.status(err.statusCode).json({
           error: err.message,
           code: err.code,

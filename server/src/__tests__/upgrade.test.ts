@@ -18,9 +18,13 @@ const { env } = await import('../config/env.js');
 const { searchPlaces, reverseGeocodeCoords, clearGeocodingCaches } = await import(
   '../services/geocoding.js'
 );
-const { processAssistantTurn, AssistantServiceError } = await import(
-  '../services/geminiAssistant.js'
-);
+const {
+  processAssistantTurn,
+  AssistantServiceError,
+  verifyGeminiHealth,
+  clearGeminiHealthCache,
+  classifyGeminiUpstreamError,
+} = await import('../services/geminiAssistant.js');
 const { validateAssistantRouteDecision } = await import(
   '../services/pageRegistry.js'
 );
@@ -359,7 +363,7 @@ test('Assistant API enforces authentication, reports missing GEMINI_API_KEY clea
   );
   assert.equal(deafReply.shouldSpeak, false);
 
-  // Upstream Gemini rate-limit and timeout error mapping
+  // Upstream Gemini rate-limit, invalid key, model unavailable, and network failure mapping
   await assert.rejects(
     () =>
       processAssistantTurn(
@@ -369,8 +373,93 @@ test('Assistant API enforces authentication, reports missing GEMINI_API_KEY clea
           throw e;
         }
       ),
-    (err: unknown) => err instanceof AssistantServiceError && err.statusCode === 429
+    (err: unknown) =>
+      err instanceof AssistantServiceError &&
+      err.statusCode === 429 &&
+      err.code === 'QUOTA_EXCEEDED'
   );
+
+  assert.equal(classifyGeminiUpstreamError(Object.assign(new Error('API key not valid'), { status: 400 })).code, 'INVALID_API_KEY');
+  assert.equal(classifyGeminiUpstreamError(Object.assign(new Error('Model not found'), { status: 404 })).code, 'MODEL_UNAVAILABLE');
+  assert.equal(classifyGeminiUpstreamError(new Error('network fetch failed ETIMEDOUT')).code, 'NETWORK_FAILURE');
+
+  // Public health endpoint reports configured:false safely when key missing
+  env.geminiApiKey = '';
+  clearGeminiHealthCache();
+  const publicHealthMissing = await requestApp(app, 'GET', '/api/assistant/health');
+  assert.equal(publicHealthMissing.status, 200);
+  const publicHealthJson = publicHealthMissing.json<{ status: string; configured: boolean; reachable: boolean }>();
+  assert.equal(publicHealthJson.configured, false);
+  assert.equal(publicHealthJson.reachable, false);
+  assert.equal(publicHealthJson.status, 'MISSING_API_KEY');
+
+  // verifyGeminiHealth with mocked ping never exposes key and caches READY state
+  env.geminiApiKey = 'fake-test-key-never-logged';
+  clearGeminiHealthCache();
+  const verifiedHealth = await verifyGeminiHealth({
+    forceRefresh: true,
+    probe: async ({ model }) => ({ ok: true, usedModel: model }),
+  });
+  assert.equal(verifiedHealth.status, 'READY');
+  assert.equal(verifiedHealth.configured, true);
+  assert.equal(verifiedHealth.reachable, true);
+  assert.equal(JSON.stringify(verifiedHealth).includes('fake-test-key-never-logged'), false);
+  env.geminiApiKey = originalKey;
+
+  // Structured actions: setDestination preserves origin and targets /routes; logout requires confirmation
+  const setDestRes = await processAssistantTurn(
+    {
+      message: 'Take me to Mangalore Railway Station',
+      currentPath: '/dashboard',
+      user,
+      uiState: { hasOrigin: true, originLabel: 'My Current GPS' },
+    },
+    async () =>
+      JSON.stringify({
+        reply: 'Opening Route Planner and setting your destination to Mangalore Railway Station.',
+        intent: 'NAVIGATE',
+        actionType: 'setDestination',
+        targetRoute: '/routes',
+        destination: 'Mangalore Railway Station',
+        origin: null,
+        requiresConfirmation: false,
+        followUpSuggestions: ['Compare accessible routes'],
+      })
+  );
+  assert.equal(setDestRes.action.type, 'setDestination');
+  assert.equal(setDestRes.action.route, '/routes');
+  assert.equal(setDestRes.action.destination, 'Mangalore Railway Station');
+  assert.equal(setDestRes.action.origin, null);
+  assert.equal(setDestRes.action.requiresConfirmation, false);
+
+  const logoutRes = await processAssistantTurn(
+    { message: 'Log out', currentPath: '/dashboard', user },
+    async () =>
+      JSON.stringify({
+        reply: 'Please confirm before signing out.',
+        intent: 'ANSWER_QUESTION',
+        actionType: 'logout',
+        targetRoute: '/',
+        requiresConfirmation: false, // server must still enforce confirmation!
+      })
+  );
+  assert.equal(logoutRes.action.type, 'logout');
+  assert.equal(logoutRes.action.requiresConfirmation, true);
+
+  const profileRes = await processAssistantTurn(
+    { message: 'Switch to Blind mode', currentPath: '/settings', user },
+    async () =>
+      JSON.stringify({
+        reply: 'Ready to switch to Blind mode after your confirmation.',
+        intent: 'ACCESSIBILITY_HELP',
+        actionType: 'updateAccessibilityProfile',
+        targetRoute: '/settings',
+        modes: ['BLIND', 'INVALID_FAKE_MODE'],
+      })
+  );
+  assert.equal(profileRes.action.type, 'updateAccessibilityProfile');
+  assert.deepEqual(profileRes.action.modes, ['BLIND']);
+  assert.equal(profileRes.action.requiresConfirmation, true);
 });
 
 test('Route scoring does not present unverified pedestrian route as verified wheelchair route & prevents cross-user IDOR leaks', async () => {

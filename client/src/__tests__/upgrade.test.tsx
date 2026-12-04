@@ -15,6 +15,7 @@ import {
   AccessibilityProvider,
   DEFAULT_PREFERENCES,
 } from '../contexts/AccessibilityContext';
+import { AssistantProvider } from '../contexts/AssistantContext';
 import { AuthProvider } from '../contexts/AuthContext';
 import { NetworkProvider } from '../contexts/NetworkContext';
 import { AppShell } from '../components/layout/AppShell';
@@ -22,6 +23,7 @@ import { RoutePlannerPage } from '../pages/RoutePlannerPage';
 import { FacilitiesPage } from '../pages/FacilitiesPage';
 import { LiveNavigationPage } from '../pages/LiveNavigationPage';
 import { validateClientRouteTarget } from '../lib/pageRegistry';
+import { extractWakeWordCommand } from '../lib/speech';
 
 function makeUser(
   overrides?: Omit<Partial<PublicUser>, 'preferences'> & {
@@ -77,7 +79,9 @@ function renderWithProviders(initialRoute: string, ui: React.ReactNode) {
       <AccessibilityProvider>
         <AuthProvider>
           <NetworkProvider>
-            <MemoryRouter initialEntries={[initialRoute]}>{ui}</MemoryRouter>
+            <AssistantProvider>
+              <MemoryRouter initialEntries={[initialRoute]}>{ui}</MemoryRouter>
+            </AssistantProvider>
           </NetworkProvider>
         </AuthProvider>
       </AccessibilityProvider>
@@ -648,5 +652,170 @@ describe('NAVIGUIDE AI Upgrade — Geocoding, Gemini Voice Assistant & Profile A
     // Advance step -> remaining distance updates cleanly from 600 m to 350 m
     fireEvent.click(screen.getByRole('button', { name: /Next Step/i }));
     await screen.findAllByText(/350 m/);
+  });
+
+  it('NAVI extracts wake phrases, sets Destination without overwriting Starting Location, walks sections, and gates logout behind confirmation', async () => {
+    expect(extractWakeWordCommand('Hey NAVI take me to KMC Hospital')).toEqual({
+      woke: true,
+      command: 'take me to KMC Hospital',
+    });
+    expect(extractWakeWordCommand('Hey Navi')).toEqual({
+      woke: true,
+      command: '',
+    });
+    expect(extractWakeWordCommand('open routes')).toEqual({
+      woke: false,
+      command: '',
+    });
+
+    const user = makeUser({ preferences: { modes: ['STANDARD'], voiceInstructions: true } });
+    localStorage.setItem('naviguide_auth_token', 'tok-navi');
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (inputUrl, init) => {
+      const url = String(inputUrl);
+      if (url.includes('/auth/me')) {
+        return new Response(JSON.stringify({ user }), { status: 200 });
+      }
+      if (url.includes('/facilities')) {
+        return new Response(JSON.stringify({ facilities: [] }), { status: 200 });
+      }
+      if (url.includes('/assistant/status')) {
+        return new Response(
+          JSON.stringify({
+            service: 'gemini',
+            configured: true,
+            reachable: true,
+            status: 'READY',
+            model: 'gemini-3.5-flash',
+            message: 'Gemini AI assistant is connected and verified.',
+            checkedAt: new Date().toISOString(),
+            allowedActions: ['navigateToPage', 'setDestination', 'explainCurrentPage', 'logout'],
+            allowedRoutes: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/routes/geocode')) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                label: 'Mangalore Railway Station, Mangaluru',
+                lat: 12.864,
+                lng: 74.842,
+                type: 'station',
+              },
+            ],
+            source: 'NOMINATIM_OSM',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/assistant/chat')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { message: string };
+        if (/Mangalore Railway Station/i.test(body.message)) {
+          return new Response(
+            JSON.stringify({
+              reply: 'Setting Destination to Mangalore Railway Station on Route Planner.',
+              intent: 'NAVIGATE_PAGE',
+              action: {
+                type: 'setDestination',
+                route: '/routes',
+                targetUrl: '/routes',
+                destination: 'Mangalore Railway Station',
+                origin: null,
+                requiresConfirmation: false,
+              },
+              targetRoute: '/routes',
+              targetUrl: '/routes',
+              followUpSuggestions: ['Compare accessible routes'],
+              shouldSpeak: false,
+              model: 'gemini-3.5-flash',
+            }),
+            { status: 200 }
+          );
+        }
+        if (/explain this page/i.test(body.message)) {
+          return new Response(
+            JSON.stringify({
+              reply: 'Starting section-by-section walkthrough of Accessible Route Planner.',
+              intent: 'EXPLAIN_PAGE',
+              action: {
+                type: 'explainCurrentPage',
+                route: null,
+                targetUrl: null,
+                requiresConfirmation: false,
+              },
+              targetRoute: null,
+              targetUrl: null,
+              followUpSuggestions: [],
+              shouldSpeak: false,
+              model: 'gemini-3.5-flash',
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            reply: 'Please confirm if you want to sign out.',
+            intent: 'GENERAL_HELP',
+            action: {
+              type: 'logout',
+              route: '/',
+              targetUrl: '/',
+              requiresConfirmation: true,
+              confirmationPrompt: 'Confirm signing out of NAVIGUIDE AI?',
+            },
+            targetRoute: null,
+            targetUrl: null,
+            followUpSuggestions: [],
+            shouldSpeak: false,
+            model: 'gemini-3.5-flash',
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderWithProviders(
+      '/routes',
+      <Routes>
+        <Route path="/" element={<div>Landing Home</div>} />
+        <Route path="/routes" element={<RoutePlannerPage />} />
+      </Routes>
+    );
+
+    // Pre-fill Starting Location so we can verify NAVI preserves it when setting Destination
+    const originInput = await screen.findByLabelText(/Starting Location/i);
+    fireEvent.change(originInput, { target: { value: 'My Home Address' } });
+
+    // Open NAVI widget and send destination command
+    fireEvent.click(screen.getByRole('button', { name: /Open NAVIGUIDE AI Assistant/i }));
+    await screen.findByText(/Gemini Ready/i);
+
+    const input = screen.getByLabelText(/Ask NAVIGUIDE AI Assistant/i);
+    fireEvent.change(input, { target: { value: 'Take me to Mangalore Railway Station' } });
+    fireEvent.click(screen.getByRole('button', { name: /Send message to AI assistant/i }));
+
+    await waitFor(() => {
+      const destInput = screen.getByLabelText(/^Destination$/i) as HTMLInputElement;
+      expect(destInput.value).toMatch(/Mangalore Railway Station/i);
+    });
+    // Starting Location MUST remain preserved
+    expect((screen.getByLabelText(/Starting Location/i) as HTMLInputElement).value).toBe('My Home Address');
+
+    // Explain this page triggers interactive section-by-section walkthrough
+    fireEvent.change(input, { target: { value: 'Explain this page' } });
+    fireEvent.click(screen.getByRole('button', { name: /Send message to AI assistant/i }));
+    await screen.findByRole('region', { name: /NAVI Page Walkthrough/i });
+
+    // Logout requires confirmation first and does NOT sign out on Cancel
+    fireEvent.change(input, { target: { value: 'Log out' } });
+    fireEvent.click(screen.getByRole('button', { name: /Send message to AI assistant/i }));
+    await screen.findByRole('alertdialog', { name: /Confirm sensitive NAVI action/i });
+    expect(localStorage.getItem('naviguide_auth_token')).toBe('tok-navi');
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel$/i }));
+    expect(localStorage.getItem('naviguide_auth_token')).toBe('tok-navi');
   });
 });

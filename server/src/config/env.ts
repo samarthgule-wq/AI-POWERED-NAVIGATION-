@@ -4,6 +4,29 @@ import path from 'node:path';
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 dotenv.config({ path: path.resolve(process.cwd(), '..', '.env') });
 
+function cleanEnvValue(raw: string | undefined): string {
+  if (!raw) return '';
+  let v = raw.trim();
+  if (
+    (v.startsWith('"') && v.endsWith('"') && v.length >= 2) ||
+    (v.startsWith("'") && v.endsWith("'") && v.length >= 2)
+  ) {
+    v = v.slice(1, -1).trim();
+  }
+  return v;
+}
+
+const VALID_GEMINI_MODEL_RE = /^gemini-[a-z0-9.-]{2,45}$/i;
+const rawGeminiKey = cleanEnvValue(process.env.GEMINI_API_KEY);
+const rawGeminiModel = cleanEnvValue(process.env.GEMINI_MODEL);
+const safeGeminiModel =
+  rawGeminiModel && VALID_GEMINI_MODEL_RE.test(rawGeminiModel)
+    ? rawGeminiModel
+    : 'gemini-3.5-flash';
+const geminiModelMisconfigured = Boolean(
+  rawGeminiModel && !VALID_GEMINI_MODEL_RE.test(rawGeminiModel)
+);
+
 function normalizeOrigin(origin: string): string {
   const trimmed = origin.trim().replace(/\/+$/, '');
   if (!trimmed) return '';
@@ -50,8 +73,9 @@ export const env = {
   photonBaseUrl: process.env.PHOTON_BASE_URL ?? 'https://photon.komoot.io',
   overpassBaseUrl:
     process.env.OVERPASS_BASE_URL ?? 'https://overpass-api.de/api/interpreter',
-  geminiApiKey: process.env.GEMINI_API_KEY?.trim() ?? '',
-  geminiModel: process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash',
+  geminiApiKey: rawGeminiKey,
+  geminiModel: safeGeminiModel,
+  geminiModelMisconfigured,
 };
 
 if (!env.jwtSecret || env.jwtSecret.length < 16) {

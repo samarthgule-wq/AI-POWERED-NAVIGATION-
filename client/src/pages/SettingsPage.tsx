@@ -426,7 +426,7 @@ export function SettingsPage() {
       <div className="max-w-4xl space-y-6">
         <form onSubmit={handleSave} className="space-y-6">
           {/* 1. Account Section */}
-          <Card variant="elevated" className="space-y-4">
+          <Card variant="elevated" data-navi-section="settings-account" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
               <div className="flex items-center gap-2.5">
                 <div className="h-9 w-9 rounded-xl bg-[#3867FF]/12 text-[#3867FF] flex items-center justify-center">
@@ -483,7 +483,7 @@ export function SettingsPage() {
           </Card>
 
           {/* 2. Accessibility Preferences Section */}
-          <Card variant="elevated" className="space-y-4">
+          <Card variant="elevated" data-navi-section="settings-profiles" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
               <div>
                 <h2 className="text-lg font-bold tracking-tight">Accessibility Preferences</h2>
@@ -617,7 +617,7 @@ export function SettingsPage() {
           </Card>
 
           {/* 3. Interface Preferences Section */}
-          <Card variant="elevated" className="space-y-2 divide-y divide-[var(--border-subtle)]">
+          <Card variant="elevated" data-navi-section="settings-interface" className="space-y-2 divide-y divide-[var(--border-subtle)]">
             <div className="pb-3 flex items-center gap-2.5">
               <div className="h-9 w-9 rounded-xl bg-[#8057F5]/12 text-[#8057F5] flex items-center justify-center">
                 <SlidersHorizontal className="h-5 w-5" aria-hidden="true" />
@@ -811,7 +811,7 @@ export function SettingsPage() {
           </Card>
 
           {/* 4. Privacy & Permissions Section */}
-          <Card variant="elevated" className="space-y-4">
+          <Card variant="elevated" data-navi-section="settings-privacy" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
               <div className="flex items-center gap-2.5">
                 <div className="h-9 w-9 rounded-xl bg-[#12BFA5]/12 text-[#12BFA5] flex items-center justify-center">

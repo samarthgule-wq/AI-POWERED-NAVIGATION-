@@ -317,7 +317,7 @@ export function VisionAssistantPage() {
 
         <div className="grid lg:grid-cols-12 gap-6">
           {/* Camera Viewport */}
-          <Card variant="elevated" className="lg:col-span-8 space-y-4">
+          <Card variant="elevated" data-navi-section="vision-viewport" className="lg:col-span-8 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={cameraActive ? 'teal' : demoMode ? 'orange' : 'slate'}>
@@ -475,7 +475,7 @@ export function VisionAssistantPage() {
           </Card>
 
           {/* Live Detections & History */}
-          <div className="lg:col-span-4 space-y-5">
+          <div data-navi-section="vision-detections" className="lg:col-span-4 space-y-5">
             <Card variant="elevated" className="space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold tracking-tight">Current Frame Detections</h2>

@@ -33,6 +33,7 @@ import {
   useAccessibilityConfig,
   useNotificationEngine,
 } from '../contexts/AccessibilityContext';
+import { useAssistant } from '../contexts/AssistantContext';
 import { api } from '../lib/api';
 import {
   formatDistance,
@@ -51,6 +52,13 @@ export function RoutePlannerPage() {
   const { preferences, primaryMode, announce } = useAccessibility();
   const config = useAccessibilityConfig();
   const { notify } = useNotificationEngine();
+  const {
+    highlightedField,
+    pendingRouteCommand,
+    consumeRouteCommand,
+    triggerFieldHighlight,
+    reportUiState,
+  } = useAssistant();
 
   const [originLabel, setOriginLabel] = useState('');
   const [originCoords, setOriginCoords] = useState<{ lat: number; lng: number } | null>(
@@ -416,6 +424,101 @@ export function RoutePlannerPage() {
   const selectedRoute =
     routes.find((r) => r.id === selectedRouteId) ?? routes[0] ?? null;
 
+  useEffect(() => {
+    reportUiState({
+      hasOrigin: Boolean(originCoords),
+      originLabel,
+      hasDestination: Boolean(destLabel || destQuery),
+      destinationLabel: destLabel || destQuery,
+    });
+  }, [destLabel, destQuery, originCoords, originLabel, reportUiState]);
+
+  useEffect(() => {
+    if (!pendingRouteCommand) return;
+    const cmd = pendingRouteCommand;
+    consumeRouteCommand(cmd.id);
+
+    const focusInput = (id: string) => {
+      if (typeof document === 'undefined') return;
+      const el = document.getElementById(id) as HTMLInputElement | null;
+      if (el) {
+        if (typeof el.scrollIntoView === 'function') {
+          try {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          } catch {
+            el.scrollIntoView();
+          }
+        }
+        el.focus();
+      }
+    };
+
+    if (cmd.type === 'SET_DESTINATION' && cmd.value) {
+      // Strictly set ONLY the Destination field without overwriting Starting Location
+      setDestLabel('');
+      setDestCoords(null);
+      setDestResults([]);
+      setRoutes([]);
+      setError(null);
+      setDestQuery(cmd.value);
+      triggerFieldHighlight('destination');
+      focusInput('dest-input');
+      void searchAddress(cmd.value, 'dest').then((res) => {
+        if (cmd.autoPlan && originCoords && res.results[0] && !res.approximateOnly && !res.results[0].isApproximateSuggestion) {
+          const picked = res.results[0];
+          setDestCoords({ lat: picked.lat, lng: picked.lng });
+          setDestLabel(picked.label);
+          setDestQuery(picked.label);
+          setDestResults([]);
+          void executeRoutePlan(
+            { lat: originCoords.lat, lng: originCoords.lng, label: originLabel || 'Starting Location' },
+            { lat: picked.lat, lng: picked.lng, label: picked.label }
+          );
+        }
+      });
+    } else if (cmd.type === 'SET_STARTING_LOCATION') {
+      triggerFieldHighlight('origin');
+      if (cmd.value === 'CURRENT_GPS') {
+        void useCurrentGps(true);
+      } else if (cmd.value) {
+        setOriginLabel(cmd.value);
+        setOriginCoords(null);
+        setOriginGpsAccuracy(null);
+        setOriginSearchResults([]);
+        setRoutes([]);
+        focusInput('origin-input');
+        void searchAddress(cmd.value, 'origin');
+      }
+    } else if (cmd.type === 'FOCUS_DESTINATION') {
+      triggerFieldHighlight('destination');
+      focusInput('dest-input');
+    } else if (cmd.type === 'START_NAVIGATION') {
+      if (selectedRoute) {
+        startLiveNavigation(selectedRoute);
+      } else if (originCoords && destCoords) {
+        void executeRoutePlan(
+          { lat: originCoords.lat, lng: originCoords.lng, label: originLabel || 'Starting Point' },
+          { lat: destCoords.lat, lng: destCoords.lng, label: destLabel || destQuery || 'Destination' }
+        );
+      } else {
+        triggerFieldHighlight('destination');
+        focusInput('dest-input');
+      }
+    }
+  }, [
+    consumeRouteCommand,
+    destCoords,
+    destLabel,
+    destQuery,
+    executeRoutePlan,
+    originCoords,
+    originLabel,
+    pendingRouteCommand,
+    searchAddress,
+    selectedRoute,
+    triggerFieldHighlight,
+  ]);
+
   const hasMapPoint = Boolean(originCoords || destCoords);
   const mapCenter: [number, number] = originCoords
     ? [originCoords.lat, originCoords.lng]
@@ -525,7 +628,14 @@ export function RoutePlannerPage() {
             </div>
 
             <form onSubmit={handlePlanRoutes} className="space-y-4">
-              <div className="space-y-2">
+              <div
+                data-navi-section="route-origin"
+                className={
+                  highlightedField === 'origin'
+                    ? 'space-y-2 navi-highlight-ring rounded-2xl p-2'
+                    : 'space-y-2'
+                }
+              >
                 <PlaceAutocompleteInput
                   id="origin-input"
                   label="Starting Location"
@@ -585,7 +695,14 @@ export function RoutePlannerPage() {
                 )}
               </div>
 
-              <div className="space-y-2">
+              <div
+                data-navi-section="route-dest"
+                className={
+                  highlightedField === 'destination'
+                    ? 'space-y-2 navi-highlight-ring rounded-2xl p-2'
+                    : 'space-y-2'
+                }
+              >
                 <PlaceAutocompleteInput
                   id="dest-input"
                   label="Destination"
@@ -703,7 +820,10 @@ export function RoutePlannerPage() {
               </div>
 
               {/* Separate Route Surface / Mobility Restrictions */}
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/55 p-3">
+              <div
+                data-navi-section="route-filters"
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/55 p-3"
+              >
                 <button
                   type="button"
                   onClick={() => setShowMobilityOptions((v) => !v)}
@@ -832,7 +952,11 @@ export function RoutePlannerPage() {
 
         {/* Route Comparison Cards */}
         {!loadingRoutes && routes.length > 0 ? (
-          <section aria-label="Route Comparison Results" className="space-y-4">
+          <section
+            data-navi-section="route-results"
+            aria-label="Route Comparison Results"
+            className="space-y-4"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-xl font-bold tracking-tight">Route Comparison</h2>

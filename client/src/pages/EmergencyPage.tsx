@@ -260,7 +260,7 @@ export function EmergencyPage() {
 
         <div className="grid lg:grid-cols-12 gap-6">
           {/* SOS Control Panel */}
-          <Card variant="elevated" className="lg:col-span-7 space-y-5 border-2 border-red-500/35">
+          <Card variant="elevated" data-navi-section="sos-trigger" className="lg:col-span-7 space-y-5 border-2 border-red-500/35">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
               <div className="flex items-center gap-2.5">
                 <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-red-500 to-rose-600 text-white flex items-center justify-center shadow-sm">
@@ -432,7 +432,7 @@ export function EmergencyPage() {
           </Card>
 
           {/* Trusted Contacts & Alert History */}
-          <div className="lg:col-span-5 space-y-5">
+          <div data-navi-section="sos-contacts" className="lg:col-span-5 space-y-5">
             <Card variant="elevated" className="space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-bold flex items-center gap-2 tracking-tight">

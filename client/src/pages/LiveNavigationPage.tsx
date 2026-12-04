@@ -441,6 +441,7 @@ export function LiveNavigationPage() {
 
         {/* Primary Instruction Card — Shared Engine, Profile-Adapted Presentation */}
         <Card
+          data-navi-section="nav-card"
           className={`hero-mesh-bg text-white space-y-5 shadow-2xl ${
             config.isDeaf
               ? 'border-2 border-[#25C9E8]/70'
@@ -644,6 +645,7 @@ export function LiveNavigationPage() {
           )}
 
           <Card
+            data-navi-section="nav-controls"
             className={
               config.isBlind || config.voiceNavigation !== 'enabled'
                 ? 'md:col-span-2 flex flex-wrap items-center justify-between gap-3'
@@ -743,7 +745,7 @@ export function LiveNavigationPage() {
         )}
 
         {/* Text Step-by-Step List (Screen-Reader & Text-First Friendly) */}
-        <Card variant="elevated" className="space-y-3">
+        <Card variant="elevated" data-navi-section="nav-steps" className="space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-base font-bold tracking-tight">
               All Route Steps ({session.route.steps.length})

@@ -1,4 +1,10 @@
-import type { UserRole } from '../types';
+import type { NaviStructuredAction, UserRole } from '../types';
+
+export interface ClientPageSection {
+  id: string;
+  title: string;
+  summary: string;
+}
 
 export interface ClientPageInfo {
   route: string;
@@ -7,6 +13,7 @@ export interface ClientPageInfo {
   requiresAdmin?: boolean;
   summary: string;
   steps: string[];
+  sections: ClientPageSection[];
 }
 
 export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
@@ -16,6 +23,13 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
     requiresAuth: false,
     summary: 'Welcome landing page introducing NAVIGUIDE AI accessibility modes and sign-in entry.',
     steps: ['Tap Sign In or Get Started to create or restore your accessible account.'],
+    sections: [
+      {
+        id: 'hero',
+        title: 'Welcome Overview',
+        summary: 'Introduces NAVIGUIDE AI accessibility navigation and sign-in entry.',
+      },
+    ],
   },
   {
     route: '/auth',
@@ -23,6 +37,13 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
     requiresAuth: false,
     summary: 'Sign in with your email and password to restore your saved accessibility preferences.',
     steps: ['Enter your email address and password, then click Sign In.'],
+    sections: [
+      {
+        id: 'auth-form',
+        title: 'Account Sign In Form',
+        summary: 'Enter your email and password or switch to Create Account.',
+      },
+    ],
   },
   {
     route: '/login',
@@ -30,6 +51,13 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
     requiresAuth: false,
     summary: 'Sign in to restore your saved accessibility preferences.',
     steps: ['Enter your email address and password, then click Sign In.'],
+    sections: [
+      {
+        id: 'auth-form',
+        title: 'Account Sign In Form',
+        summary: 'Enter your email and password or switch to Create Account.',
+      },
+    ],
   },
   {
     route: '/register',
@@ -39,6 +67,13 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
     steps: [
       'Enter your full name, pick one or more accessibility profiles (or Standard), add email and password, and submit.',
     ],
+    sections: [
+      {
+        id: 'auth-form',
+        title: 'Create Account & Profile Picker',
+        summary: 'Register an account and select initial accessibility profiles.',
+      },
+    ],
   },
   {
     route: '/onboarding',
@@ -46,6 +81,13 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
     requiresAuth: true,
     summary: 'Step-by-step detailed accessibility configuration wizard.',
     steps: ['Choose your primary profiles, customize alerts, and save to open your dashboard.'],
+    sections: [
+      {
+        id: 'onboarding-wizard',
+        title: 'Guided Accessibility Setup',
+        summary: 'Pick primary accessibility modes and fine-tune preferences.',
+      },
+    ],
   },
   {
     route: '/dashboard',
@@ -53,6 +95,18 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
     requiresAuth: true,
     summary: 'Your profile-adaptive home workspace with quick navigation, alerts, and nearby places.',
     steps: ['Search any destination, refresh GPS, or choose an accessible action card.'],
+    sections: [
+      {
+        id: 'dashboard-search',
+        title: 'Location & Quick Destination Search',
+        summary: 'Checks GPS status and searches a destination to plan routes.',
+      },
+      {
+        id: 'dashboard-actions',
+        title: 'Quick Actions & Accessibility Strip',
+        summary: 'Shows your active accessibility profile and launches key tools.',
+      },
+    ],
   },
   {
     route: '/routes',
@@ -65,6 +119,28 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
       'Type your Destination and pick a verified OpenStreetMap suggestion.',
       'Tap Compare 3 Accessible Routes, inspect accessibility status, and start navigation.',
     ],
+    sections: [
+      {
+        id: 'route-origin',
+        title: 'Starting Location',
+        summary: 'Set your starting point using GPS, address autocomplete, or a map pin.',
+      },
+      {
+        id: 'route-dest',
+        title: 'Destination Search',
+        summary: 'Enter any landmark, station, hospital, or street and select a verified match.',
+      },
+      {
+        id: 'route-filters',
+        title: 'Step-Free & Surface Filters',
+        summary: 'Customize Avoid Stairs, Avoid Steep Slopes, and Prefer Ramps.',
+      },
+      {
+        id: 'route-results',
+        title: 'Route Comparison Cards',
+        summary: 'Compare Safest, Balanced, and Fastest pedestrian paths with honest accessibility status.',
+      },
+    ],
   },
   {
     route: '/navigate',
@@ -75,6 +151,23 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
     steps: [
       'Follow the current step banner, enable Live GPS Watch for off-route detection, or use Obstacle Ahead — Reroute.',
     ],
+    sections: [
+      {
+        id: 'nav-card',
+        title: 'Active Step & ETA Card',
+        summary: 'Shows the current turn instruction, remaining distance, and estimated arrival time.',
+      },
+      {
+        id: 'nav-controls',
+        title: 'GPS Watch, Camera & Reroute Controls',
+        summary: 'Toggle live GPS off-route tracking or report a barrier to recalculate.',
+      },
+      {
+        id: 'nav-steps',
+        title: 'Full Step-by-Step List',
+        summary: 'Lists every upcoming pedestrian step along the selected route.',
+      },
+    ],
   },
   {
     route: '/vision',
@@ -83,6 +176,18 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
     summary:
       'On-device TensorFlow.js camera obstacle scanner with left/center/right cues and spoken or visual warnings.',
     steps: ['Press Start Camera to scan surroundings locally; frames stay in your browser.'],
+    sections: [
+      {
+        id: 'vision-viewport',
+        title: 'Camera Viewport & Controls',
+        summary: 'Start the on-device AI obstacle detector and run manual or continuous scans.',
+      },
+      {
+        id: 'vision-detections',
+        title: 'Live Detections & History',
+        summary: 'Displays detected obstacles with frame position and confidence.',
+      },
+    ],
   },
   {
     route: '/facilities',
@@ -93,6 +198,18 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
     steps: [
       'Select a category filter, confirm your GPS or manual area, tap Find Nearby Places, and choose Route to navigate.',
     ],
+    sections: [
+      {
+        id: 'facilities-search',
+        title: 'Area & Category Filter',
+        summary: 'Choose your search city or GPS coordinates and filter by place category.',
+      },
+      {
+        id: 'facilities-list',
+        title: 'Nearby Results & Accessibility Tags',
+        summary: 'Shows place names, addresses, distance, and verified or unknown accessibility status.',
+      },
+    ],
   },
   {
     route: '/sign-language',
@@ -100,6 +217,13 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
     requiresAuth: true,
     summary: 'Visual sign-language reference cards for essential, navigation, and emergency phrases.',
     steps: ['Browse cards by category for quick communication assistance.'],
+    sections: [
+      {
+        id: 'signs-grid',
+        title: 'Sign Reference Cards',
+        summary: 'Visual step-by-step instructions for helpful travel and emergency signs.',
+      },
+    ],
   },
   {
     route: '/emergency',
@@ -108,6 +232,18 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
     summary:
       'Manage trusted contacts, prepare emergency messages with optional GPS location, and trigger SOS alerts with cancel countdown.',
     steps: ['Configure trusted contacts, verify GPS consent, and trigger Emergency SOS when needed.'],
+    sections: [
+      {
+        id: 'sos-trigger',
+        title: 'Emergency Alert Composer',
+        summary: 'Prepare your SOS message, optional location consent, and trigger/cancel countdown.',
+      },
+      {
+        id: 'sos-contacts',
+        title: 'Trusted Contacts Directory',
+        summary: 'Manage emergency contacts authorized for alerts.',
+      },
+    ],
   },
   {
     route: '/reports',
@@ -115,6 +251,13 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
     requiresAuth: true,
     summary: 'Report sidewalk barriers, broken ramps, and unsafe crossings to warn travelers.',
     steps: ['Select category, set location, describe the barrier, and submit.'],
+    sections: [
+      {
+        id: 'reports-form',
+        title: 'Report Accessibility Barrier',
+        summary: 'Log a sidewalk hazard, broken ramp, or blocked crossing with optional photo.',
+      },
+    ],
   },
   {
     route: '/history',
@@ -122,6 +265,13 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
     requiresAuth: true,
     summary: 'Review past completed trips and launch quick routes to saved destinations.',
     steps: ['Click any saved destination to open Route Planner prefilled with that place.'],
+    sections: [
+      {
+        id: 'history-trips',
+        title: 'Recent Trips & Saved Places',
+        summary: 'Inspect trip distance, scores, and launch saved routes quickly.',
+      },
+    ],
   },
   {
     route: '/settings',
@@ -132,6 +282,28 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
     steps: [
       'Tap Edit Preferences under Accessibility Preferences to switch profiles, then Save Changes.',
     ],
+    sections: [
+      {
+        id: 'settings-account',
+        title: 'Account Info',
+        summary: 'Manage display name and view account sync details.',
+      },
+      {
+        id: 'settings-profiles',
+        title: 'Accessibility Preferences',
+        summary: 'Tap Edit Preferences to choose Deaf, Blind, Non-Speaking, Wheelchair, or Mobility profiles.',
+      },
+      {
+        id: 'settings-interface',
+        title: 'Interface & Alert Toggles',
+        summary: 'Customize contrast, text size, reduced motion, speech speed, and vibration.',
+      },
+      {
+        id: 'settings-privacy',
+        title: 'Privacy & Permissions',
+        summary: 'Review camera, microphone, and GPS permissions and clear local cache or history.',
+      },
+    ],
   },
   {
     route: '/admin',
@@ -140,6 +312,13 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
     requiresAdmin: true,
     summary: 'Administrator moderation console for reports, facilities, users, and feedback.',
     steps: ['Switch tabs to moderate submitted barrier reports, facilities, and user roles.'],
+    sections: [
+      {
+        id: 'admin-panel',
+        title: 'Moderation Tabs',
+        summary: 'Review pending barrier reports, facilities, and community feedback.',
+      },
+    ],
   },
 ];
 
@@ -215,52 +394,157 @@ export function resolveSafeOfflineAssistantCommand(
   reply: string;
   targetUrl: string | null;
   requiresSignIn?: boolean;
+  action?: Partial<NaviStructuredAction>;
 } {
-  const text = rawInput.trim().toLowerCase();
+  const trimmed = rawInput.trim();
+  const text = trimmed.toLowerCase();
   const page = getPageInfo(currentPath);
 
   if (
     text.includes('what is this page') ||
     text.includes('explain this page') ||
+    text.includes('explain current page') ||
+    text.includes('walk me through') ||
     text.includes('what does this page')
   ) {
     if (page) {
       return {
         reply: `You are on ${page.title}. ${page.summary} Steps: ${page.steps.join(' ')}`,
         targetUrl: null,
+        action: { type: 'explainCurrentPage' },
       };
     }
     return {
       reply: 'You are using NAVIGUIDE AI. Ask to open Dashboard, Routes, Nearby Places, Camera, Emergency SOS, or Settings.',
       targetUrl: null,
+      action: { type: 'explainCurrentPage' },
     };
   }
 
-  if (text.includes('how do i use') || text.includes('help')) {
+  if (text.includes('how do i use') || text === 'help' || text.startsWith('help me')) {
     if (page) {
       return {
         reply: `How to use ${page.title}: ${page.steps.join(' ')}`,
         targetUrl: null,
+        action: { type: 'explainCurrentPage' },
       };
     }
   }
 
-  const intentRoutes: Array<{ pattern: RegExp; url: string; label: string }> = [
-    { pattern: /\b(register|create account|sign up|signup)\b/i, url: '/register', label: 'Create Account' },
-    { pattern: /\b(login|log in|sign in|signin)\b/i, url: '/auth', label: 'Sign In' },
-    { pattern: /\b(home|landing)\b/i, url: '/', label: 'Home' },
-    { pattern: /\b(dashboard|workspace)\b/i, url: '/dashboard', label: 'Dashboard' },
-    { pattern: /\b(hospital|clinic|medical)\b/i, url: '/facilities?category=HOSPITAL', label: 'Nearby Hospitals' },
-    { pattern: /\b(restroom|toilet|bathroom)\b/i, url: '/facilities?category=ACCESSIBLE_RESTROOM', label: 'Nearby Restrooms' },
-    { pattern: /\b(facilities|nearby|places)\b/i, url: '/facilities', label: 'Nearby Accessible Places' },
-    { pattern: /\b(camera|vision|obstacle)\b/i, url: '/vision', label: 'AI Vision Assistant' },
-    { pattern: /\b(emergency|sos)\b/i, url: '/emergency', label: 'Emergency SOS' },
-    { pattern: /\b(live navigation|start navigation|navigate page)\b/i, url: '/navigate', label: 'Live Navigation' },
-    { pattern: /\b(routes?|route planner|find my destination)\b/i, url: '/routes', label: 'Accessible Route Planner' },
-    { pattern: /\b(settings|preference|profile|accessibility|voice guidance)\b/i, url: '/settings', label: 'Profile & Settings' },
-    { pattern: /\b(report|barrier)\b/i, url: '/reports', label: 'Community Reports' },
-    { pattern: /\b(history|past trips)\b/i, url: '/history', label: 'Navigation History' },
-    { pattern: /\b(sign language|signs)\b/i, url: '/sign-language', label: 'Sign Language Guide' },
+  if (auth.isAuthenticated && /\b(log out|logout|sign out)\b/i.test(trimmed)) {
+    return {
+      reply: 'Are you sure you want to sign out of NAVIGUIDE AI? Confirm below to sign out.',
+      targetUrl: null,
+      action: {
+        type: 'logout',
+        requiresConfirmation: true,
+        confirmationPrompt: 'Confirm signing out of NAVIGUIDE AI?',
+      },
+    };
+  }
+
+  if (auth.isAuthenticated && /\b(focus destination|destination box|destination field|where do i type)\b/i.test(trimmed)) {
+    return {
+      reply: 'Opening Route Planner and focusing the Destination field.',
+      targetUrl: '/routes',
+      action: {
+        type: 'focusDestinationField',
+        route: '/routes',
+        targetUrl: '/routes',
+      },
+    };
+  }
+
+  if (auth.isAuthenticated) {
+    const startLocMatch = trimmed.match(
+      /(?:set|change|use)\s+(?:my\s+)?(?:starting location|start point|origin)\s+(?:to\s+)?(.+)/i
+    );
+    if (startLocMatch && startLocMatch[1].trim().length >= 2) {
+      const origin = startLocMatch[1].trim().replace(/[.!?]+$/, '');
+      const normalizedOrigin = /\b(gps|current location|my location)\b/i.test(origin) ? 'CURRENT_GPS' : origin;
+      return {
+        reply:
+          normalizedOrigin === 'CURRENT_GPS'
+            ? 'Opening Route Planner to use your current GPS as Starting Location.'
+            : `Opening Route Planner and setting your Starting Location to ${origin}.`,
+        targetUrl: '/routes',
+        action: {
+          type: 'setStartingLocation',
+          route: '/routes',
+          targetUrl: '/routes',
+          origin: normalizedOrigin,
+        },
+      };
+    }
+
+    const destMatch = trimmed.match(
+      /(?:take me to|go to|navigate to|find route to|route to|directions to|set destination to|search destination)\s+(.+)/i
+    );
+    if (
+      destMatch &&
+      destMatch[1].trim().length >= 2 &&
+      !/^(home|login|sign in|register|create account|dashboard|routes|route planner|settings|preferences|camera|vision|emergency|sos|facilities|nearby|reports|history|sign language|admin)$/i.test(
+        destMatch[1].trim()
+      )
+    ) {
+      const destination = destMatch[1].trim().replace(/[.!?]+$/, '');
+      const autoStart = /\bstart navigation\b/i.test(trimmed);
+      return {
+        reply: `Opening Route Planner and filling "${destination}" into your Destination field.`,
+        targetUrl: '/routes',
+        action: {
+          type: 'setDestination',
+          route: '/routes',
+          targetUrl: '/routes',
+          destination,
+          autoSearch: autoStart,
+        },
+      };
+    }
+
+    if (/\bstart navigation\b/i.test(trimmed)) {
+      return {
+        reply: 'Preparing to start turn-by-turn navigation for your selected route.',
+        targetUrl: '/navigate',
+        action: {
+          type: 'startNavigation',
+          route: '/navigate',
+          targetUrl: '/navigate',
+        },
+      };
+    }
+  }
+
+  const intentRoutes: Array<{
+    pattern: RegExp;
+    url: string;
+    label: string;
+    actionType: NaviStructuredAction['type'];
+    requiresConfirmation?: boolean;
+    confirmationPrompt?: string;
+  }> = [
+    { pattern: /\b(register|create account|sign up|signup)\b/i, url: '/register', label: 'Create Account', actionType: 'navigateToPage' },
+    { pattern: /\b(login|log in|sign in|signin)\b/i, url: '/auth', label: 'Sign In', actionType: 'navigateToPage' },
+    { pattern: /\b(home|landing)\b/i, url: '/', label: 'Home', actionType: 'navigateToPage' },
+    { pattern: /\b(dashboard|workspace)\b/i, url: '/dashboard', label: 'Dashboard', actionType: 'navigateToPage' },
+    { pattern: /\b(hospital|clinic|medical)\b/i, url: '/facilities?category=HOSPITAL', label: 'Nearby Hospitals', actionType: 'navigateToPage' },
+    { pattern: /\b(restroom|toilet|bathroom)\b/i, url: '/facilities?category=ACCESSIBLE_RESTROOM', label: 'Nearby Restrooms', actionType: 'navigateToPage' },
+    { pattern: /\b(facilities|nearby|places)\b/i, url: '/facilities', label: 'Nearby Accessible Places', actionType: 'navigateToPage' },
+    { pattern: /\b(camera|vision|obstacle)\b/i, url: '/vision', label: 'AI Vision Assistant', actionType: 'openCamera' },
+    {
+      pattern: /\b(emergency|sos)\b/i,
+      url: '/emergency',
+      label: 'Emergency SOS',
+      actionType: 'openSOS',
+      requiresConfirmation: true,
+      confirmationPrompt: 'Open the Emergency SOS assistance page now?',
+    },
+    { pattern: /\b(live navigation|navigate page)\b/i, url: '/navigate', label: 'Live Navigation', actionType: 'navigateToPage' },
+    { pattern: /\b(routes?|route planner|find my destination)\b/i, url: '/routes', label: 'Accessible Route Planner', actionType: 'navigateToPage' },
+    { pattern: /\b(settings|preference|profile|accessibility|voice guidance)\b/i, url: '/settings', label: 'Profile & Settings', actionType: 'openSettings' },
+    { pattern: /\b(report|barrier)\b/i, url: '/reports', label: 'Community Reports', actionType: 'navigateToPage' },
+    { pattern: /\b(history|past trips)\b/i, url: '/history', label: 'Navigation History', actionType: 'navigateToPage' },
+    { pattern: /\b(sign language|signs)\b/i, url: '/sign-language', label: 'Sign Language Guide', actionType: 'navigateToPage' },
   ];
 
   for (const item of intentRoutes) {
@@ -273,9 +557,27 @@ export function resolveSafeOfflineAssistantCommand(
           requiresSignIn: !auth.isAuthenticated,
         };
       }
+      if (item.requiresConfirmation) {
+        return {
+          reply: item.confirmationPrompt ?? `Confirm opening ${item.label}?`,
+          targetUrl: null,
+          action: {
+            type: item.actionType,
+            route: check.navigateTo,
+            targetUrl: check.navigateTo,
+            requiresConfirmation: true,
+            confirmationPrompt: item.confirmationPrompt,
+          },
+        };
+      }
       return {
         reply: `Opening ${item.label}.`,
         targetUrl: check.navigateTo,
+        action: {
+          type: item.actionType,
+          route: check.navigateTo,
+          targetUrl: check.navigateTo,
+        },
       };
     }
   }
@@ -291,7 +593,8 @@ export function resolveSafeOfflineAssistantCommand(
 
   return {
     reply:
-      'I can explain this page or open Dashboard, Route Planner, Live Navigation, AI Vision Camera, Nearby Places, Emergency SOS, or Settings.',
+      'I can explain this page, fill a destination in Route Planner, open Dashboard, Live Navigation, AI Vision Camera, Nearby Places, Emergency SOS, or Settings.',
     targetUrl: null,
+    action: { type: 'none' },
   };
 }

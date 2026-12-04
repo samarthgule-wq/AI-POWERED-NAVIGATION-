@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useAuth } from '../../contexts/AuthContext';
+import { useAssistant } from '../../contexts/AssistantContext';
 import {
   useAccessibility,
   useAccessibilityConfig,
@@ -86,6 +87,13 @@ export function AppShell({
     useNotificationEngine();
   const { isOnline, pendingReportsCount, canInstallPwa, promptInstallPwa } =
     useNetwork();
+  const {
+    highlightedNavRoute,
+    highlightedSection,
+    stopWakeListener,
+    nextWalkthroughSection,
+    stopWalkthrough,
+  } = useAssistant();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -182,13 +190,15 @@ export function AppShell({
           <NavLink
             key={item.to}
             to={item.to}
+            data-nav-route={item.to}
             className={({ isActive }) =>
               clsx(
                 'flex items-center gap-3 rounded-xl px-4 text-sm font-semibold transition-all duration-150',
                 config.isBlind ? 'py-3.5 min-h-[50px] text-base' : 'py-2.5 min-h-[44px]',
                 isActive
                   ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white shadow-md shadow-[#3867FF]/25'
-                  : 'text-slate-200 hover:bg-white/10 hover:text-white'
+                  : 'text-slate-200 hover:bg-white/10 hover:text-white',
+                highlightedNavRoute === item.to && 'navi-highlight-ring'
               )
             }
           >
@@ -234,6 +244,7 @@ export function AppShell({
               <button
                 type="button"
                 onClick={() => {
+                  stopWakeListener();
                   logout();
                   navigate('/');
                 }}
@@ -287,6 +298,7 @@ export function AppShell({
                   variant="outline"
                   className="w-full !bg-white/10 !text-white !border-white/20"
                   onClick={() => {
+                    stopWakeListener();
                     logout();
                     navigate('/');
                   }}
@@ -585,8 +597,32 @@ export function AppShell({
         <main
           id="main-content"
           key={location.pathname}
+          data-navi-section="main-workspace"
           className="flex-1 px-4 sm:px-6 py-6 max-w-7xl w-full mx-auto page-enter"
         >
+          {highlightedSection && (
+            <div
+              role="region"
+              aria-label="NAVI Page Walkthrough"
+              className="mb-4 rounded-2xl border-2 border-[#3867FF] bg-[#3867FF]/10 p-4 flex flex-wrap items-center justify-between gap-3 navi-section-active"
+            >
+              <div>
+                <p className="text-xs font-extrabold uppercase tracking-wider text-[#3867FF]">
+                  NAVI Page Guide &bull; Section {highlightedSection.index + 1} of {highlightedSection.total}
+                </p>
+                <p className="text-sm font-bold text-[var(--text-primary)]">{highlightedSection.title}</p>
+                <p className="text-xs text-[var(--text-secondary)]">{highlightedSection.summary}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => nextWalkthroughSection()}>
+                  {highlightedSection.index + 1 >= highlightedSection.total ? 'Finish Guide' : 'Next / Skip'}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={stopWalkthrough}>
+                  Stop Guide
+                </Button>
+              </div>
+            </div>
+          )}
           {children}
         </main>
       </div>
@@ -666,12 +702,14 @@ export function AppShell({
               <NavLink
                 key={item.to}
                 to={item.to}
+                data-nav-route={item.to}
                 className={({ isActive }) =>
                   clsx(
                     'flex flex-col items-center justify-center py-2 text-[11px] font-bold min-h-[58px] transition-colors',
                     isActive
                       ? 'text-[#3867FF]'
-                      : 'text-[var(--text-secondary)]'
+                      : 'text-[var(--text-secondary)]',
+                    highlightedNavRoute === item.to && 'navi-highlight-ring'
                   )
                 }
               >
