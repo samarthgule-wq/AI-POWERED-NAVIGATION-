@@ -13,6 +13,7 @@ import {
   Sparkles,
   User,
 } from 'lucide-react';
+import type { AccessibilityMode } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { useAccessibility } from '../contexts/AccessibilityContext';
 import { NaviGuideLogo } from '../components/brand/NaviGuideLogo';
@@ -24,6 +25,7 @@ export function AuthPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState('');
+  const [regModes, setRegModes] = useState<Array<'BLIND' | 'DEAF' | 'NON_SPEAKING'>>([]);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -68,7 +70,11 @@ export function AuthPage() {
         });
         navigate(loggedUser.onboarded ? from : '/onboarding', { replace: true });
       } else {
-        const newUser = await register(email, password, fullName);
+        const initialModes: AccessibilityMode[] | undefined =
+          regModes.length > 0 ? regModes : undefined;
+        const newUser = await register(email, password, fullName, {
+          modes: initialModes,
+        });
         setSuccessMsg(`Account created for ${newUser.fullName}. Opening personalization...`);
         announce(`Account created for ${newUser.fullName}. Continuing to accessibility setup.`);
         navigate('/onboarding', { replace: true });
@@ -247,6 +253,51 @@ export function AuthPage() {
                       className="pl-10"
                       aria-invalid={Boolean(error && fullName.trim().length < 2)}
                     />
+                  </div>
+                </div>
+              )}
+
+              {mode === 'register' && (
+                <div className="space-y-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-[var(--text-primary)]">
+                      Accessibility Profile (Optional)
+                    </span>
+                    <span className="text-[11px] text-[var(--text-secondary)]">
+                      Multi-select or skip
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Optional accessibility profile pre-selection">
+                    {(
+                      [
+                        { id: 'BLIND', label: 'Blind / Low Vision' },
+                        { id: 'DEAF', label: 'Deaf / Hard of Hearing' },
+                        { id: 'NON_SPEAKING', label: 'Non-Speaking' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = regModes.includes(opt.id);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            setRegModes((prev) =>
+                              prev.includes(opt.id)
+                                ? prev.filter((m) => m !== opt.id)
+                                : [...prev, opt.id]
+                            )
+                          }
+                          className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                            active
+                              ? 'border-transparent brand-gradient-bg text-white shadow-xs'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#3867FF]/60'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}

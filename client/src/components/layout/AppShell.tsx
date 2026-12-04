@@ -81,12 +81,8 @@ export function AppShell({
   const { preferences, resolvedExperience, setPreferencesLocal, announce } =
     useAccessibility();
   const config = useAccessibilityConfig();
-  const {
-    activeVisualAlert,
-    alertHistory,
-    acknowledgeAlert,
-    clearAlertHistory,
-  } = useNotificationEngine();
+  const { notify, activeVisualAlert, alertHistory, acknowledgeAlert, clearAlertHistory } =
+    useNotificationEngine();
   const { isOnline, pendingReportsCount, canInstallPwa, promptInstallPwa } =
     useNetwork();
   const navigate = useNavigate();
@@ -108,18 +104,39 @@ export function AppShell({
   }, [location.pathname, title, subtitle, config.isBlind, config.spokenAlerts, announce]);
 
   async function toggleQuickPreference(patch: Partial<typeof preferences>) {
-    setPreferencesLocal(patch);
     if (user) {
       try {
         await updatePreferences(patch);
-      } catch {
-        // non-blocking; local state still updated
+      } catch (err) {
+        notify({
+          title: 'Could Not Save Setting',
+          message:
+            err instanceof Error
+              ? `${err.message} Previous configuration preserved.`
+              : 'Unable to update preference on server.',
+          priority: 'MEDIUM',
+          category: 'SYSTEM',
+        });
       }
+      return;
     }
+    setPreferencesLocal(patch);
   }
 
+  const showSignLanguageNav =
+    config.isDeaf || Boolean(preferences.hearingPreferences?.usesSignLanguage);
+  const showVisionNav =
+    config.isBlind ||
+    config.cameraAssistance === 'enabled' ||
+    Boolean(preferences.visionPreferences?.autoObstacleWarnings);
+
   const orderedItems = [...BASE_NAV_ITEMS]
-    .filter((item) => !item.adminOnly || user?.role === 'ADMIN')
+    .filter((item) => {
+      if (item.adminOnly && user?.role !== 'ADMIN') return false;
+      if (item.to === '/sign-language' && !showSignLanguageNav) return false;
+      if (item.to === '/vision' && !showVisionNav) return false;
+      return true;
+    })
     .map((item) => {
       if (item.to === '/dashboard') {
         if (resolvedExperience === 'BLIND') {

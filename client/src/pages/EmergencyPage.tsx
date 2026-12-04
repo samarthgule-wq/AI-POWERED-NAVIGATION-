@@ -341,7 +341,7 @@ export function EmergencyPage() {
                     </button>
                   </>
                 )}
-                {!isBlind && !isNonSpeaking && (
+                {(isDeaf || (!isBlind && !isNonSpeaking)) && (
                   <a
                     href={`sms:?body=${smsBody}`}
                     className="min-h-[104px] rounded-2xl hero-mesh-bg text-white p-5 font-bold text-lg flex items-center justify-center gap-3 shadow-lg hover:brightness-110 transition-all"

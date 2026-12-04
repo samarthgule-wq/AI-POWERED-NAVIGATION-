@@ -1,18 +1,26 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   Camera,
   Check,
   Crosshair,
+  History,
+  KeyRound,
+  LogIn,
+  LogOut,
   MessageSquare,
   MessageSquarePlus,
   Mic,
   Plus,
+  RotateCcw,
   Save,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
+  User,
   Volume2,
 } from 'lucide-react';
 import type { AccessibilityMode, UserFeedback, UserPreferences } from '../types';
@@ -34,26 +42,64 @@ import {
   useAccessibilityConfig,
   useNotificationEngine,
 } from '../contexts/AccessibilityContext';
-import { buildModeSwitchPreferences } from '../lib/accessibilityConfig';
+import {
+  buildAccessibilityConfig,
+  buildModeSwitchPreferences,
+} from '../lib/accessibilityConfig';
 import { api } from '../lib/api';
 import { offlineDb } from '../lib/offlineDb';
 import { requestBrowserLocation } from '../lib/geo';
 import { speakText } from '../lib/speech';
 
-const MODES: Array<{ id: AccessibilityMode; label: string }> = [
-  { id: 'BLIND', label: 'Blind / Low Vision' },
-  { id: 'DEAF', label: 'Deaf / Hard of Hearing' },
-  { id: 'NON_SPEAKING', label: 'Non-Speaking' },
-  { id: 'WHEELCHAIR', label: 'Wheelchair' },
-  { id: 'MOBILITY_ASSISTANCE', label: 'Mobility Assistance' },
-  { id: 'OTHER', label: 'Other Requirements' },
-  { id: 'STANDARD', label: 'Standard' },
+const MODES: Array<{ id: AccessibilityMode; label: string; impact: string }> = [
+  {
+    id: 'BLIND',
+    label: 'Blind / Low Vision',
+    impact:
+      'Activates audio-first navigation, spoken alerts, voice destination search, screen-reader landmarks, and AI obstacle camera tools.',
+  },
+  {
+    id: 'DEAF',
+    label: 'Deaf / Hard of Hearing',
+    impact:
+      'Activates visual-first guidance, flashing high-contrast alerts, device vibration feedback, live speech-to-text captions, and sign-language tools.',
+  },
+  {
+    id: 'NON_SPEAKING',
+    label: 'Non-Speaking',
+    impact:
+      'Activates communication-first dashboard, text-to-speech controls, quick helper cards, and picture board without requiring voice input.',
+  },
+  {
+    id: 'WHEELCHAIR',
+    label: 'Wheelchair',
+    impact:
+      'Prioritizes step-free routes, ramps, elevators, and curb-cut crossings.',
+  },
+  {
+    id: 'MOBILITY_ASSISTANCE',
+    label: 'Mobility Assistance',
+    impact:
+      'Penalizes steep slopes and broken pathways when scoring candidate routes.',
+  },
+  {
+    id: 'OTHER',
+    label: 'Other Requirements',
+    impact:
+      'Enables custom accessibility notes alongside shared mobility and safety tools.',
+  },
+  {
+    id: 'STANDARD',
+    label: 'Standard',
+    impact:
+      'Provides balanced accessible routing and shared safety features without disability-specific overlays.',
+  },
 ];
 
 type PermState = 'granted' | 'denied' | 'prompt' | 'unknown';
 
 export function SettingsPage() {
-  const { user, updatePreferences } = useAuth();
+  const { user, logout, updatePreferences, changePassword } = useAuth();
   const { preferences, setPreferencesLocal, announce, resolvedExperience } =
     useAccessibility();
   const config = useAccessibilityConfig();
@@ -63,9 +109,18 @@ export function SettingsPage() {
 
   const [fullName, setFullName] = useState(user?.fullName ?? '');
   const [form, setForm] = useState<UserPreferences>(preferences);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Password update state
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwSaving, setPwSaving] = useState(false);
+  const [pwMsg, setPwMsg] = useState<string | null>(null);
+  const [pwError, setPwError] = useState<string | null>(null);
 
   const [perms, setPerms] = useState<{
     camera: PermState;
@@ -73,6 +128,7 @@ export function SettingsPage() {
     geolocation: PermState;
   }>({ camera: 'unknown', microphone: 'unknown', geolocation: 'unknown' });
   const [permFeedback, setPermFeedback] = useState<string | null>(null);
+  const [privacyMsg, setPrivacyMsg] = useState<string | null>(null);
 
   // Quick phrases customization
   const [newQuickPhrase, setNewQuickPhrase] = useState('');
@@ -91,7 +147,11 @@ export function SettingsPage() {
 
   const createPhraseMutation = useMutation({
     mutationFn: (phrase: string) =>
-      api.communication.createPhrase({ phrase, category: 'QUICK_SETTINGS', isQuickButton: true }),
+      api.communication.createPhrase({
+        phrase,
+        category: 'QUICK_SETTINGS',
+        isQuickButton: true,
+      }),
     onSuccess: () => {
       setNewQuickPhrase('');
       void queryClient.invalidateQueries({ queryKey: ['saved-phrases'] });
@@ -105,13 +165,21 @@ export function SettingsPage() {
     },
   });
 
+  // Sync draft when persisted backend preferences update and user isn't editing a failed/dirty draft
   useEffect(() => {
-    setForm(preferences);
-  }, [preferences]);
+    if (!hasUnsavedChanges) {
+      setForm(preferences);
+    }
+  }, [preferences, hasUnsavedChanges]);
 
   useEffect(() => {
     setFullName(user?.fullName ?? '');
-  }, [user]);
+    setHasUnsavedChanges(false);
+    setSaveError(null);
+    setSavedMsg(null);
+  }, [user?.id, user?.fullName]);
+
+  const draftPreviewConfig = useMemo(() => buildAccessibilityConfig(form), [form]);
 
   async function refreshPermissions() {
     if (!navigator.permissions?.query) return;
@@ -177,6 +245,9 @@ export function SettingsPage() {
   }
 
   function toggleMode(m: AccessibilityMode) {
+    setSavedMsg(null);
+    setSaveError(null);
+    setHasUnsavedChanges(true);
     setForm((prev) => {
       let next: AccessibilityMode[];
       if (m === 'STANDARD') {
@@ -190,46 +261,131 @@ export function SettingsPage() {
         if (next.length === 0) next = ['STANDARD'];
       }
       const overrides = buildModeSwitchPreferences(prev, next);
-      const updated = { ...prev, ...overrides, modes: next };
-      setPreferencesLocal(updated);
-      return updated;
+      return {
+        ...prev,
+        ...overrides,
+        modes: next,
+        onboardingStatus: next.includes('STANDARD') ? prev.onboardingStatus : 'COMPLETED',
+      };
     });
   }
 
   function setField<K extends keyof UserPreferences>(k: K, v: UserPreferences[K]) {
+    setSavedMsg(null);
+    setSaveError(null);
+    setHasUnsavedChanges(true);
     setForm((prev) => ({ ...prev, [k]: v }));
-    setPreferencesLocal({ [k]: v });
   }
 
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
+  function discardDraftChanges() {
+    setForm(preferences);
+    setFullName(user?.fullName ?? '');
+    setHasUnsavedChanges(false);
+    setSaveError(null);
+    setSavedMsg(null);
+  }
+
+  async function savePreferencesNow() {
     setSaving(true);
     setSavedMsg(null);
     setSaveError(null);
+    if (user && fullName.trim().length > 0 && fullName.trim().length < 2) {
+      setSaveError('Full name must be at least 2 characters.');
+      setSaving(false);
+      return;
+    }
     try {
       if (user) {
-        await updatePreferences({ ...form, fullName: fullName.trim() || user.fullName });
-        const msg = 'Profile and accessibility settings saved to database.';
-        setSavedMsg(msg);
+        const updatedUser = await updatePreferences({
+          ...form,
+          fullName: fullName.trim() || user.fullName,
+          onboardingStatus:
+            form.modes.includes('STANDARD') && form.onboardingStatus === 'SKIPPED'
+              ? 'SKIPPED'
+              : 'COMPLETED',
+        });
+        const nextCfg = buildAccessibilityConfig(updatedUser.preferences);
+        setHasUnsavedChanges(false);
+        setSavedMsg(
+          `Preferences saved to your account. Active mode is now ${nextCfg.summaryLabel}.`
+        );
         notify({
-          title: 'Settings Saved',
-          message: `Updated to ${config.summaryLabel}.`,
+          title: 'Accessibility Profile Updated',
+          message: `Switched immediately to ${nextCfg.summaryLabel}.`,
           priority: 'LOW',
           category: 'SYSTEM',
         });
+        announce('Accessibility settings saved and applied.', {
+          speak:
+            updatedUser.preferences.voiceInstructions &&
+            !updatedUser.preferences.modes.includes('DEAF'),
+        });
       } else {
         setPreferencesLocal(form);
+        setHasUnsavedChanges(false);
         setSavedMsg('Accessibility settings saved locally on this browser.');
+        announce('Accessibility settings updated locally.', {
+          speak: form.voiceInstructions && !form.modes.includes('DEAF'),
+        });
       }
-      announce('Accessibility settings updated.', {
-        speak: form.voiceInstructions && !form.modes.includes('DEAF'),
-      });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to save settings.';
+      // Do NOT falsify save success; keep draft so user can retry while active app stays on previous valid config
+      const msg =
+        err instanceof Error
+          ? `${err.message} Your previous valid configuration has been preserved.`
+          : 'Failed to save preferences. Previous valid configuration preserved.';
       setSaveError(msg);
       if (config.isBlind) announce(msg, { speak: true });
     } finally {
       setSaving(false);
+    }
+  }
+
+  function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    void savePreferencesNow();
+  }
+
+  async function handlePasswordUpdate(e: React.FormEvent) {
+    e.preventDefault();
+    setPwMsg(null);
+    setPwError(null);
+    if (newPassword.length < 8) {
+      setPwError('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwError('New password and confirmation do not match.');
+      return;
+    }
+    setPwSaving(true);
+    try {
+      await changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPwMsg('Password updated successfully.');
+    } catch (err) {
+      setPwError(
+        err instanceof Error ? err.message : 'Unable to change password right now.'
+      );
+    } finally {
+      setPwSaving(false);
+    }
+  }
+
+  async function handleClearHistory() {
+    setPrivacyMsg(null);
+    try {
+      const res = await api.history.clear();
+      void queryClient.invalidateQueries({ queryKey: ['history'] });
+      setPrivacyMsg(
+        `Cleared ${res.deletedCount} trip record(s) from your account navigation history.`
+      );
+    } catch (err) {
+      setPrivacyMsg(
+        err instanceof Error ? err.message : 'Could not clear navigation history.'
+      );
     }
   }
 
@@ -260,15 +416,34 @@ export function SettingsPage() {
   return (
     <AppShell
       title="Profile & Accessibility Settings"
-      subtitle={`Active Config: ${config.profileKey} (${resolvedExperience.replace(/_/g, ' ')}) — changes apply immediately across the entire app.`}
+      subtitle={`Active Config: ${config.profileKey} (${resolvedExperience.replace(/_/g, ' ')}) — changes persist to your account.`}
     >
-      <div className="max-w-3xl space-y-6">
+      <div className="max-w-4xl space-y-6">
         <form onSubmit={handleSave} className="space-y-6">
+          {/* 1. Account Section */}
           <Card variant="elevated" className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold tracking-tight">Account Profile</h2>
-              <Badge tone="purple">{user ? user.role : 'GUEST DEVICE'}</Badge>
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
+              <div className="flex items-center gap-2.5">
+                <div className="h-9 w-9 rounded-xl bg-[#3867FF]/12 text-[#3867FF] flex items-center justify-center">
+                  <User className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold tracking-tight">Account</h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Profile identity and preference sync metadata
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Badge tone="purple">{user ? user.role : 'GUEST DEVICE'}</Badge>
+                {user?.preferencesUpdatedAt && (
+                  <Badge tone="slate">
+                    Synced {new Date(user.preferencesUpdatedAt).toLocaleDateString()}
+                  </Badge>
+                )}
+              </div>
             </div>
+
             {user ? (
               <div className="grid sm:grid-cols-2 gap-4">
                 <div>
@@ -276,7 +451,12 @@ export function SettingsPage() {
                   <Input
                     id="set-name"
                     value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
+                    onChange={(e) => {
+                      setHasUnsavedChanges(true);
+                      setSavedMsg(null);
+                      setSaveError(null);
+                      setFullName(e.target.value);
+                    }}
                   />
                 </div>
                 <div>
@@ -285,19 +465,25 @@ export function SettingsPage() {
                 </div>
               </div>
             ) : (
-              <p className="text-sm text-[var(--text-secondary)]">
-                You are browsing as a guest. Preferences below are saved on this device. Sign in to sync them across devices.
-              </p>
+              <div className="rounded-xl bg-[#3867FF]/8 border border-[#3867FF]/25 p-4 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-[var(--text-secondary)]">
+                  You are browsing as a guest. Sign in to save preferences, trusted contacts, and phrases across devices.
+                </p>
+                <Button type="button" size="sm" onClick={() => navigate('/auth')}>
+                  <LogIn className="h-4 w-4" aria-hidden="true" />
+                  Sign In
+                </Button>
+              </div>
             )}
           </Card>
 
-          {/* Switch Accessibility Experiences */}
+          {/* 2. Accessibility Preferences Section */}
           <Card variant="elevated" className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
               <div>
-                <h2 className="text-lg font-bold tracking-tight">Selected Accessibility Profile(s)</h2>
+                <h2 className="text-lg font-bold tracking-tight">Accessibility Preferences</h2>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Select one or enable multiple disability profiles together. The entire application updates immediately.
+                  Select one or combine multiple profiles. Click &ldquo;Save Settings&rdquo; to apply and persist across your account.
                 </p>
               </div>
               <Button
@@ -310,7 +496,23 @@ export function SettingsPage() {
               </Button>
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-[var(--text-secondary)]">
+                Currently Active:
+              </span>
+              {preferences.modes.map((m) => (
+                <Badge key={m} tone="blue">
+                  {m.replace(/_/g, ' ')}
+                </Badge>
+              ))}
+              {hasUnsavedChanges && (
+                <Badge tone="orange">
+                  Previewing Draft: {draftPreviewConfig.summaryLabel} (Unsaved)
+                </Badge>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Accessibility Profiles">
               {MODES.map((m) => {
                 const active = form.modes.includes(m.id);
                 return (
@@ -330,6 +532,20 @@ export function SettingsPage() {
                   </button>
                 );
               })}
+            </div>
+
+            {/* Explain what changes for currently selected profiles */}
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-4 space-y-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                What changes when these profiles are active
+              </p>
+              <ul className="space-y-1.5 text-xs text-[var(--text-secondary)]">
+                {MODES.filter((m) => form.modes.includes(m.id)).map((m) => (
+                  <li key={m.id}>
+                    <strong className="text-[var(--text-primary)]">{m.label}:</strong> {m.impact}
+                  </li>
+                ))}
+              </ul>
             </div>
 
             <div>
@@ -353,18 +569,40 @@ export function SettingsPage() {
             </div>
           </Card>
 
-          {/* Notification Methods, Voice, Display & Mobility */}
-          <Card className="space-y-2 divide-y divide-[var(--border-subtle)]">
-            <h2 className="text-lg font-bold pb-2">
-              Notification Methods, Voice Speed, Display &amp; Privacy
-            </h2>
+          {/* 3. Interface Preferences Section */}
+          <Card variant="elevated" className="space-y-2 divide-y divide-[var(--border-subtle)]">
+            <div className="pb-3 flex items-center gap-2.5">
+              <div className="h-9 w-9 rounded-xl bg-[#8057F5]/12 text-[#8057F5] flex items-center justify-center">
+                <SlidersHorizontal className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold tracking-tight">Interface Preferences</h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Display, alerts, voice speed, vibration, and route mobility
+                </p>
+              </div>
+            </div>
 
+            <ToggleSwitch
+              id="set-contrast"
+              checked={form.highContrast}
+              onChange={(v) => setField('highContrast', v)}
+              label="High Contrast Mode"
+              description="Increases borders, surfaces, and text contrast across all screens."
+            />
+            <ToggleSwitch
+              id="set-motion"
+              checked={form.reducedMotion}
+              onChange={(v) => setField('reducedMotion', v)}
+              label="Reduced Motion"
+              description="Disables non-essential transitions and decorative animations."
+            />
             <ToggleSwitch
               id="set-voice"
               checked={form.voiceInstructions}
               onChange={(v) => setField('voiceInstructions', v)}
-              label="Voice Assistance & Spoken Navigation"
-              description="Enable or disable spoken instructions and voice feedback."
+              label="Audio Assistance & Spoken Navigation"
+              description="Enable or disable spoken turn cues and action announcements."
             />
             <ToggleSwitch
               id="set-visual-alerts"
@@ -417,20 +655,8 @@ export function SettingsPage() {
                   vibrationAlerts: v,
                 })
               }
-              label="Vibration Alerts"
-              description="Use distinct device vibration patterns for obstacles and route alerts."
-            />
-            <ToggleSwitch
-              id="set-contrast"
-              checked={form.highContrast}
-              onChange={(v) => setField('highContrast', v)}
-              label="High Contrast Mode"
-            />
-            <ToggleSwitch
-              id="set-motion"
-              checked={form.reducedMotion}
-              onChange={(v) => setField('reducedMotion', v)}
-              label="Reduced Motion"
+              label="Vibration Preferences"
+              description="Use distinct device vibration patterns for obstacles and route alerts when supported."
             />
             <ToggleSwitch
               id="set-stairs"
@@ -450,19 +676,6 @@ export function SettingsPage() {
               onChange={(v) => setField('preferRampsElevators', v)}
               label="Prefer Ramps & Elevators"
             />
-            <ToggleSwitch
-              id="set-privacy-stt"
-              checked={storeTranscripts}
-              onChange={(v) =>
-                setField('communicationPreferences', {
-                  speechRate,
-                  voiceName: form.communicationPreferences?.voiceName ?? '',
-                  storeTranscripts: v,
-                })
-              }
-              label="Privacy: Keep temporary speech captions on screen until cleared"
-              description="NAVIGUIDE AI never uploads or stores private conversations by default."
-            />
 
             <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4 pt-4">
               <div>
@@ -473,12 +686,14 @@ export function SettingsPage() {
                   onChange={(e) => {
                     const nextSize = e.target.value as 'normal' | 'large' | 'xlarge';
                     const isLarge = nextSize !== 'normal';
+                    setHasUnsavedChanges(true);
+                    setSavedMsg(null);
+                    setSaveError(null);
                     setForm((prev) => ({
                       ...prev,
                       textSize: nextSize,
                       largeText: isLarge,
                     }));
-                    setPreferencesLocal({ textSize: nextSize, largeText: isLarge });
                   }}
                 >
                   <option value="normal">Standard (16px)</option>
@@ -521,7 +736,7 @@ export function SettingsPage() {
                   max={100}
                   value={form.alertVolume}
                   onChange={(e) => setField('alertVolume', Number(e.target.value))}
-                  className="w-full h-11 accent-[#2563EB]"
+                  className="w-full h-11 accent-[#3867FF]"
                 />
               </div>
               <div>
@@ -542,19 +757,26 @@ export function SettingsPage() {
                       storeTranscripts,
                     })
                   }
-                  className="w-full h-11 accent-[#2563EB]"
+                  className="w-full h-11 accent-[#3867FF]"
                 />
               </div>
             </div>
           </Card>
 
-          {/* Manage Camera, Microphone & Location Permissions */}
+          {/* 4. Privacy & Permissions Section */}
           <Card variant="elevated" className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-bold flex items-center gap-2 tracking-tight">
-                <ShieldCheck className="h-5 w-5 text-[#3867FF]" aria-hidden="true" />
-                Camera, Microphone &amp; Location Permissions
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
+              <div className="flex items-center gap-2.5">
+                <div className="h-9 w-9 rounded-xl bg-[#12BFA5]/12 text-[#12BFA5] flex items-center justify-center">
+                  <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold tracking-tight">Privacy &amp; Permissions</h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Permissions are only requested when you explicitly activate a feature that requires them
+                  </p>
+                </div>
+              </div>
               <Button
                 type="button"
                 variant="outline"
@@ -565,16 +787,30 @@ export function SettingsPage() {
                 Trusted Contacts
               </Button>
             </div>
+
             <div className="grid sm:grid-cols-3 gap-3 text-sm">
-              <div className="elevated-card rounded-xl p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold flex items-center gap-1.5">
-                    <Camera className="h-4 w-4 text-[#8057F5]" aria-hidden="true" />
-                    Camera
-                  </span>
-                  <Badge tone={perms.camera === 'granted' ? 'teal' : perms.camera === 'denied' ? 'red' : 'orange'}>
-                    {perms.camera}
-                  </Badge>
+              <div className="elevated-card rounded-xl p-3.5 space-y-2.5 flex flex-col justify-between">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold flex items-center gap-1.5">
+                      <Camera className="h-4 w-4 text-[#8057F5]" aria-hidden="true" />
+                      Camera
+                    </span>
+                    <Badge
+                      tone={
+                        perms.camera === 'granted'
+                          ? 'teal'
+                          : perms.camera === 'denied'
+                            ? 'red'
+                            : 'orange'
+                      }
+                    >
+                      {perms.camera}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Used locally for on-device AI obstacle detection. Video frames stay in your browser.
+                  </p>
                 </div>
                 <Button
                   type="button"
@@ -587,15 +823,28 @@ export function SettingsPage() {
                 </Button>
               </div>
 
-              <div className="elevated-card rounded-xl p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold flex items-center gap-1.5">
-                    <Mic className="h-4 w-4 text-[#25C9E8]" aria-hidden="true" />
-                    Microphone
-                  </span>
-                  <Badge tone={perms.microphone === 'granted' ? 'teal' : perms.microphone === 'denied' ? 'red' : 'orange'}>
-                    {perms.microphone}
-                  </Badge>
+              <div className="elevated-card rounded-xl p-3.5 space-y-2.5 flex flex-col justify-between">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold flex items-center gap-1.5">
+                      <Mic className="h-4 w-4 text-[#25C9E8]" aria-hidden="true" />
+                      Microphone
+                    </span>
+                    <Badge
+                      tone={
+                        perms.microphone === 'granted'
+                          ? 'teal'
+                          : perms.microphone === 'denied'
+                            ? 'red'
+                            : 'orange'
+                      }
+                    >
+                      {perms.microphone}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Used only when you start voice commands or live speech-to-text captions.
+                  </p>
                 </div>
                 <Button
                   type="button"
@@ -608,15 +857,28 @@ export function SettingsPage() {
                 </Button>
               </div>
 
-              <div className="elevated-card rounded-xl p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold flex items-center gap-1.5">
-                    <Crosshair className="h-4 w-4 text-[#12BFA5]" aria-hidden="true" />
-                    Location (GPS)
-                  </span>
-                  <Badge tone={perms.geolocation === 'granted' ? 'teal' : perms.geolocation === 'denied' ? 'red' : 'orange'}>
-                    {perms.geolocation}
-                  </Badge>
+              <div className="elevated-card rounded-xl p-3.5 space-y-2.5 flex flex-col justify-between">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold flex items-center gap-1.5">
+                      <Crosshair className="h-4 w-4 text-[#12BFA5]" aria-hidden="true" />
+                      Location (GPS)
+                    </span>
+                    <Badge
+                      tone={
+                        perms.geolocation === 'granted'
+                          ? 'teal'
+                          : perms.geolocation === 'denied'
+                            ? 'red'
+                            : 'orange'
+                      }
+                    >
+                      {perms.geolocation}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Used to center your map, score nearby routes, and attach GPS to SOS alerts only with consent.
+                  </p>
                 </div>
                 <Button
                   type="button"
@@ -629,58 +891,183 @@ export function SettingsPage() {
                 </Button>
               </div>
             </div>
+
             {permFeedback && (
               <p role="status" className="text-xs font-medium text-[var(--text-secondary)]">
                 {permFeedback}
               </p>
             )}
-          </Card>
 
-          <Card variant="elevated" className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-bold">Offline PWA Storage</h3>
-              <p className="text-xs text-[var(--text-secondary)]">
-                Clear cached routes and facilities stored in browser IndexedDB.
-              </p>
+            <ToggleSwitch
+              id="set-privacy-stt"
+              checked={storeTranscripts}
+              onChange={(v) =>
+                setField('communicationPreferences', {
+                  speechRate,
+                  voiceName: form.communicationPreferences?.voiceName ?? '',
+                  storeTranscripts: v,
+                })
+              }
+              label="Privacy: Keep temporary speech captions on screen until cleared"
+              description="NAVIGUIDE AI never uploads or stores private conversations on the server."
+            />
+
+            <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold">Data Management</p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Clear local offline cache or erase your synced navigation history.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={async () => {
+                    await offlineDb.clearAll();
+                    setPrivacyMsg('Cleared local cached routes and facilities.');
+                  }}
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  Clear Offline Cache
+                </Button>
+                {user && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleClearHistory()}
+                  >
+                    <History className="h-4 w-4" aria-hidden="true" />
+                    Clear Navigation History
+                  </Button>
+                )}
+              </div>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={async () => {
-                await offlineDb.clearAll();
-                setSavedMsg('Cleared local cached routes and facilities.');
-              }}
-            >
-              <Trash2 className="h-4 w-4" aria-hidden="true" />
-              Clear Offline Cache
-            </Button>
+            {privacyMsg && (
+              <p role="status" className="text-xs font-semibold text-[#12BFA5]">
+                {privacyMsg}
+              </p>
+            )}
           </Card>
 
           {saveError && (
             <div
               role="alert"
-              className="rounded-xl bg-red-500/12 border border-red-500/25 p-3 text-sm text-red-700 dark:text-red-300"
+              className="rounded-2xl bg-red-500/12 border border-red-500/30 p-4 text-sm text-red-700 dark:text-red-300 flex flex-wrap items-center justify-between gap-3"
             >
-              {saveError}
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{saveError}</span>
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void savePreferencesNow()}
+                >
+                  Retry Save
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={discardDraftChanges}>
+                  Discard
+                </Button>
+              </div>
             </div>
           )}
+
           {savedMsg && (
             <div
               role="status"
-              className="rounded-xl bg-[#12BFA5]/12 border border-[#12BFA5]/30 p-3 text-sm text-emerald-800 dark:text-emerald-200 font-medium"
+              className="rounded-2xl bg-[#12BFA5]/12 border border-[#12BFA5]/30 p-4 text-sm text-emerald-800 dark:text-emerald-200 font-medium"
             >
               {savedMsg}
             </div>
           )}
 
-          <Button type="submit" size="lg" disabled={saving}>
-            <Save className="h-5 w-5" aria-hidden="true" />
-            {saving ? 'Saving...' : 'Save Settings'}
-          </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" size="lg" disabled={saving}>
+              <Save className="h-5 w-5" aria-hidden="true" />
+              {saving ? 'Saving Preferences...' : 'Save Settings'}
+            </Button>
+            {hasUnsavedChanges && (
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                onClick={discardDraftChanges}
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                Discard Unsaved Changes
+              </Button>
+            )}
+          </div>
         </form>
 
-        {/* Customize Quick Communication Phrases */}
+        {/* Change Password (Authenticated Users) */}
+        {user && (
+          <Card variant="elevated" className="space-y-4">
+            <h2 className="text-lg font-bold flex items-center gap-2 tracking-tight">
+              <KeyRound className="h-5 w-5 text-[#3867FF]" aria-hidden="true" />
+              Change Password
+            </h2>
+            <form onSubmit={handlePasswordUpdate} className="space-y-3">
+              <div className="grid sm:grid-cols-3 gap-3">
+                <div>
+                  <FieldLabel htmlFor="pw-current">Current Password</FieldLabel>
+                  <Input
+                    id="pw-current"
+                    type="password"
+                    required
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    autoComplete="current-password"
+                  />
+                </div>
+                <div>
+                  <FieldLabel htmlFor="pw-new" hint="Min 8 chars">
+                    New Password
+                  </FieldLabel>
+                  <Input
+                    id="pw-new"
+                    type="password"
+                    required
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    autoComplete="new-password"
+                  />
+                </div>
+                <div>
+                  <FieldLabel htmlFor="pw-confirm">Confirm New Password</FieldLabel>
+                  <Input
+                    id="pw-confirm"
+                    type="password"
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    autoComplete="new-password"
+                  />
+                </div>
+              </div>
+              {pwError && (
+                <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">
+                  {pwError}
+                </p>
+              )}
+              {pwMsg && (
+                <p role="status" className="text-sm font-medium text-[#12BFA5]">
+                  {pwMsg}
+                </p>
+              )}
+              <Button type="submit" variant="outline" size="sm" disabled={pwSaving}>
+                {pwSaving ? 'Updating Password...' : 'Update Password'}
+              </Button>
+            </form>
+          </Card>
+        )}
+
+        {/* Quick Communication Phrases (Shown for Non-Speaking or Optional Tools) */}
         <Card variant="elevated" className="space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
@@ -820,6 +1207,39 @@ export function SettingsPage() {
               Submit Feedback
             </Button>
           </form>
+        </Card>
+
+        {/* 5. Session Section */}
+        <Card variant="elevated" className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold tracking-tight">Session</h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {user
+                ? `Signed in as ${user.email}. Logging out clears your local session token while keeping preferences in the database.`
+                : 'Sign in using the existing authentication flow to sync preferences across sessions and devices.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {user ? (
+              <Button
+                type="button"
+                variant="danger"
+                size="sm"
+                onClick={() => {
+                  logout();
+                  navigate('/auth');
+                }}
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                Log Out
+              </Button>
+            ) : (
+              <Button type="button" variant="primary" size="sm" onClick={() => navigate('/auth')}>
+                <LogIn className="h-4 w-4" aria-hidden="true" />
+                Sign In / Create Account
+              </Button>
+            )}
+          </div>
         </Card>
       </div>
     </AppShell>

@@ -90,6 +90,8 @@ model UserPreference {
   avoidStairs            Boolean             @default(true)
   avoidSteepSlopes       Boolean             @default(true)
   preferRampsElevators   Boolean             @default(true)
+  onboardingCompleted    Boolean             @default(false)
+  onboardingStatus       String              @default("PENDING")
   profileDetailsJson     String              @default("{}")
   updatedAt              DateTime            @updatedAt
 

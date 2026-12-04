@@ -12,7 +12,16 @@ const historySchema = z.object({
   destinationLabel: z.string().min(1).max(200),
   destinationLat: z.number().min(-90).max(90),
   destinationLng: z.number().min(-180).max(180),
-  mode: z.enum(['VISUALLY_IMPAIRED', 'WHEELCHAIR', 'MOBILITY_ASSISTANCE', 'STANDARD']),
+  mode: z.enum([
+    'DEAF',
+    'BLIND',
+    'NON_SPEAKING',
+    'OTHER',
+    'VISUALLY_IMPAIRED',
+    'WHEELCHAIR',
+    'MOBILITY_ASSISTANCE',
+    'STANDARD',
+  ]),
   routeProfile: z.enum(['SAFEST', 'FASTEST', 'BALANCED']),
   distanceMeters: z.number().int().min(0),
   durationSeconds: z.number().int().min(0),
@@ -48,6 +57,16 @@ router.post('/', requireAuth, async (req: AuthenticatedRequest, res, next) => {
       userId: req.auth!.userId,
     });
     res.status(201).json({ entry });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const db = getDb();
+    const deletedCount = await db.clearNavigationHistory(req.auth!.userId);
+    res.json({ deleted: true, deletedCount });
   } catch (err) {
     next(err);
   }

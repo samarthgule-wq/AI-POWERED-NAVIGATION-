@@ -7,14 +7,29 @@ import {
   signAuthToken,
 } from '../middleware/auth.js';
 import { HttpError } from '../middleware/errorHandler.js';
+import { buildServerAccessibilityConfig } from '../services/accessibilityConfig.js';
 import { verifyPassword } from '../utils/password.js';
 
 const router = Router();
+
+const accessibilityModeEnum = z.enum([
+  'DEAF',
+  'BLIND',
+  'NON_SPEAKING',
+  'OTHER',
+  'VISUALLY_IMPAIRED',
+  'WHEELCHAIR',
+  'MOBILITY_ASSISTANCE',
+  'STANDARD',
+]);
 
 const registerSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
   password: z.string().min(8, 'Password must be at least 8 characters'),
   fullName: z.string().min(2, 'Please enter your full name').max(80),
+  modes: z.array(accessibilityModeEnum).min(1).optional(),
+  onboarded: z.boolean().optional(),
+  onboardingStatus: z.enum(['PENDING', 'COMPLETED', 'SKIPPED']).optional(),
 });
 
 const loginSchema = z.object({
@@ -25,21 +40,7 @@ const loginSchema = z.object({
 const preferencesSchema = z.object({
   fullName: z.string().min(2).max(80).optional(),
   onboarded: z.boolean().optional(),
-  modes: z
-    .array(
-      z.enum([
-        'DEAF',
-        'BLIND',
-        'NON_SPEAKING',
-        'OTHER',
-        'VISUALLY_IMPAIRED',
-        'WHEELCHAIR',
-        'MOBILITY_ASSISTANCE',
-        'STANDARD',
-      ])
-    )
-    .min(1)
-    .optional(),
+  modes: z.array(accessibilityModeEnum).min(1).optional(),
   voiceInstructions: z.boolean().optional(),
   highContrast: z.boolean().optional(),
   largeText: z.boolean().optional(),
@@ -100,7 +101,40 @@ const preferencesSchema = z.object({
   activeExperience: z
     .enum(['AUTO', 'DEAF', 'BLIND', 'NON_SPEAKING', 'COMBINED'])
     .optional(),
+  onboardingStatus: z.enum(['PENDING', 'COMPLETED', 'SKIPPED']).optional(),
 });
+
+const profileUpdateSchema = z.object({
+  modes: z.array(accessibilityModeEnum).min(1, 'Select at least one profile or STANDARD.'),
+  activeExperience: z
+    .enum(['AUTO', 'DEAF', 'BLIND', 'NON_SPEAKING', 'COMBINED'])
+    .optional(),
+  onboarded: z.boolean().optional(),
+  onboardingStatus: z.enum(['PENDING', 'COMPLETED', 'SKIPPED']).optional(),
+});
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Current password is required'),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters'),
+});
+
+function assertOwnershipIfBodyContainsUserId(
+  body: unknown,
+  authUserId: string
+): void {
+  if (
+    body &&
+    typeof body === 'object' &&
+    'userId' in body &&
+    typeof (body as { userId?: unknown }).userId === 'string' &&
+    (body as { userId: string }).userId !== authUserId
+  ) {
+    throw new HttpError(
+      403,
+      'You are not authorized to modify another user’s accessibility preferences.'
+    );
+  }
+}
 
 router.post('/register', async (req, res, next) => {
   try {
@@ -114,6 +148,9 @@ router.post('/register', async (req, res, next) => {
       email: data.email,
       password: data.password,
       fullName: data.fullName,
+      modes: data.modes,
+      onboarded: data.onboarded,
+      onboardingStatus: data.onboardingStatus,
     });
     const token = signAuthToken({
       userId: user.id,
@@ -159,8 +196,54 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res, next) => {
   }
 });
 
-router.put('/preferences', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.get('/preferences', requireAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
+    const db = getDb();
+    const user = await db.getUserById(req.auth!.userId);
+    if (!user) {
+      throw new HttpError(404, 'User account not found.');
+    }
+    res.json({
+      userId: user.id,
+      onboarded: user.onboarded,
+      onboardingStatus:
+        user.preferences.onboardingStatus ?? (user.onboarded ? 'COMPLETED' : 'PENDING'),
+      preferences: user.preferences,
+      updatedAt: user.preferencesUpdatedAt ?? user.createdAt,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/preferences/config', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const db = getDb();
+    const user = await db.getUserById(req.auth!.userId);
+    if (!user) {
+      throw new HttpError(404, 'User account not found.');
+    }
+    res.json({
+      userId: user.id,
+      onboarded: user.onboarded,
+      onboardingStatus:
+        user.preferences.onboardingStatus ?? (user.onboarded ? 'COMPLETED' : 'PENDING'),
+      preferences: user.preferences,
+      profileConfig: buildServerAccessibilityConfig(user.preferences),
+      updatedAt: user.preferencesUpdatedAt ?? user.createdAt,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+async function handleUpdatePreferences(
+  req: AuthenticatedRequest,
+  res: import('express').Response,
+  next: import('express').NextFunction
+) {
+  try {
+    assertOwnershipIfBodyContainsUserId(req.body, req.auth!.userId);
     const data = preferencesSchema.parse(req.body);
     const db = getDb();
     const { fullName, onboarded, ...prefs } = data;
@@ -171,7 +254,65 @@ router.put('/preferences', requireAuth, async (req: AuthenticatedRequest, res, n
     if (!updated) {
       throw new HttpError(404, 'User not found.');
     }
-    res.json({ user: updated });
+    res.json({
+      user: updated,
+      preferences: updated.preferences,
+      profileConfig: buildServerAccessibilityConfig(updated.preferences),
+      updatedAt: updated.preferencesUpdatedAt ?? updated.createdAt,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+router.put('/preferences', requireAuth, handleUpdatePreferences);
+router.patch('/preferences', requireAuth, handleUpdatePreferences);
+
+router.patch(
+  '/preferences/profiles',
+  requireAuth,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      assertOwnershipIfBodyContainsUserId(req.body, req.auth!.userId);
+      const data = profileUpdateSchema.parse(req.body);
+      const db = getDb();
+      const updated = await db.updateUserPreferences(
+        req.auth!.userId,
+        {
+          modes: data.modes,
+          ...(data.activeExperience ? { activeExperience: data.activeExperience } : {}),
+          ...(data.onboardingStatus ? { onboardingStatus: data.onboardingStatus } : {}),
+        },
+        data.onboarded !== undefined ? { onboarded: data.onboarded } : undefined
+      );
+      if (!updated) {
+        throw new HttpError(404, 'User not found.');
+      }
+      res.json({
+        user: updated,
+        preferences: updated.preferences,
+        profileConfig: buildServerAccessibilityConfig(updated.preferences),
+        updatedAt: updated.preferencesUpdatedAt ?? updated.createdAt,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.put('/password', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const data = changePasswordSchema.parse(req.body);
+    const db = getDb();
+    const stored = await db.findUserByEmail(req.auth!.email);
+    if (!stored || stored.id !== req.auth!.userId) {
+      throw new HttpError(404, 'User account not found.');
+    }
+    if (!verifyPassword(data.currentPassword, stored.passwordHash)) {
+      throw new HttpError(401, 'Current password is incorrect.');
+    }
+    await db.updateUserPassword(req.auth!.userId, data.newPassword);
+    res.json({ updated: true });
   } catch (err) {
     next(err);
   }

@@ -221,4 +221,36 @@ describe('Global Accessibility Config & Dynamic Notification Engine', () => {
     expect(switchedToDeaf.voiceInstructions).toBe(false);
     expect(switchedToDeaf.alertSettings?.flashBanner).toBe(true);
   });
+
+  it('handles every two-profile and three-profile disability combination cleanly', () => {
+    const blindPlusNs = buildAccessibilityConfig({
+      ...DEFAULT_PREFERENCES,
+      modes: ['BLIND', 'NON_SPEAKING'],
+    });
+    expect(blindPlusNs.profileKey).toBe('COMBINED_PROFILE');
+    expect(blindPlusNs.voiceNavigation).toBe('enabled');
+    expect(blindPlusNs.cameraAssistance).toBe('enabled');
+    expect(blindPlusNs.textCommunication).toBe('enabled');
+    expect(blindPlusNs.speechInput).toBe('optional');
+
+    const deafPlusNs = buildAccessibilityConfig({
+      ...DEFAULT_PREFERENCES,
+      modes: ['DEAF', 'NON_SPEAKING'],
+    });
+    expect(deafPlusNs.profileKey).toBe('COMBINED_PROFILE');
+    expect(deafPlusNs.visualAlerts).toBe('enabled');
+    expect(deafPlusNs.speechToText).toBe('enabled');
+    expect(deafPlusNs.textCommunication).toBe('enabled');
+    expect(deafPlusNs.pictureCommunication).toBe('enabled');
+
+    const allThree = buildAccessibilityConfig({
+      ...DEFAULT_PREFERENCES,
+      modes: ['DEAF', 'BLIND', 'NON_SPEAKING'],
+    });
+    expect(allThree.profileKey).toBe('COMBINED_PROFILE');
+    expect(allThree.activeDisabilities).toEqual(['BLIND', 'DEAF', 'NON_SPEAKING']);
+    expect(allThree.textCommunication).toBe('enabled');
+    expect(allThree.visualAlerts).toBe('enabled');
+    expect(allThree.spokenAlerts).toBe('enabled');
+  });
 });

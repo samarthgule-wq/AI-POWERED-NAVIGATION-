@@ -4,8 +4,6 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
   AlertTriangle,
-  Camera,
-  Compass,
   Crosshair,
   MapPin,
   Navigation,
@@ -33,6 +31,7 @@ const DEFAULT_MAP_CENTER: [number, number] = [37.7785, -122.4175];
 
 function StandardDashboardContent() {
   const { preferences, primaryMode, announce } = useAccessibility();
+  const config = useAccessibilityConfig();
   const navigate = useNavigate();
 
   const [geoStatus, setGeoStatus] = useState<GeolocationStatus>({ state: 'IDLE' });
@@ -189,10 +188,12 @@ function StandardDashboardContent() {
             </Button>
           </form>
 
-          <VoiceAssistantWidget
-            compact
-            onSearchQuery={(q) => navigate(`/routes?q=${encodeURIComponent(q)}`)}
-          />
+          {config.voiceNavigation === 'enabled' && (
+            <VoiceAssistantWidget
+              compact
+              onSearchQuery={(q) => navigate(`/routes?q=${encodeURIComponent(q)}`)}
+            />
+          )}
         </Card>
 
         <Card className="space-y-4">
@@ -213,9 +214,9 @@ function StandardDashboardContent() {
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 pt-1">
-            <Button variant="primary" size="sm" onClick={() => navigate('/vision')}>
-              <Camera className="h-4 w-4" aria-hidden="true" />
-              AI Vision
+            <Button variant="primary" size="sm" onClick={() => navigate('/facilities')}>
+              <MapPin className="h-4 w-4" aria-hidden="true" />
+              Accessible Places
             </Button>
             <Button variant="secondary" size="sm" onClick={() => navigate('/navigate')}>
               <Navigation className="h-4 w-4" aria-hidden="true" />
@@ -265,7 +266,7 @@ function StandardDashboardContent() {
           </div>
           {recentDestinations.length === 0 ? (
             <EmptyState
-              icon={Compass}
+              icon={Route}
               title="No recent destinations yet"
               description="Plan an accessible route above to cache destinations for quick offline access."
             />
@@ -372,10 +373,12 @@ export function DashboardPage() {
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {!user?.onboarded && (
+          {(!user?.onboarded || user?.preferences.onboardingStatus === 'SKIPPED') && (
             <Button size="sm" variant="primary" onClick={() => navigate('/onboarding')}>
               <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-              Personalize Setup
+              {user?.preferences.onboardingStatus === 'SKIPPED'
+                ? 'Choose Accessibility Profile'
+                : 'Personalize Setup'}
             </Button>
           )}
           <Button size="sm" variant="outline" onClick={() => navigate('/settings')}>

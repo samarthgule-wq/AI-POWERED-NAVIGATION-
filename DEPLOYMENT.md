@@ -29,7 +29,8 @@ git push -u origin main
    - **Build Command**: `npm install --include=dev && npx prisma generate && npx prisma db push && npm run build`
    - **Start Command**: `npm start`
    - **Health Check Path**: `/api/health`
-4. Set `CLIENT_ORIGIN` in Render after deploying Vercel (e.g., `https://your-app.vercel.app`). You can pass comma-separated origins if using a custom domain + Vercel URL.
+4. The updated `UserPreference` schema includes additive fields `onboardingCompleted` and `onboardingStatus` (see `server/prisma/migrations/0002_profile_onboarding_status/migration.sql`); `npx prisma db push` adds these columns safely with defaults (`false` / `'PENDING'`) without overwriting existing production data.
+5. Set `CLIENT_ORIGIN` in Render to your deployed Vercel origin (e.g., `https://ai-powered-navigation.vercel.app`). You can pass comma-separated origins if using a custom domain + Vercel URL.
 
 ---
 
@@ -41,9 +42,9 @@ git push -u origin main
    - **Build Command**: `npm run build`
    - **Output Directory**: `dist`
 3. Add Environment Variable:
-   - `VITE_API_URL` = `https://<your-render-service>.onrender.com/api`
+   - `VITE_API_URL` = `https://naviguide-api-node.onrender.com/api` (or your deployed Render service `/api` URL).
 4. Deploy. `client/vercel.json` handles SPA client-side route rewrites (`/dashboard`, `/routes`, `/navigate`, `/vision`, `/settings`, `/onboarding`, etc.) and sets `Permissions-Policy` for camera, microphone, and GPS over HTTPS.
-5. Copy the resulting `https://<your-app>.vercel.app` URL back into Render's `CLIENT_ORIGIN` environment variable and redeploy/save so CORS allows browser requests.
+5. Verify both Vercel (`client/`) and Render (`server/`) redeploy after pushing updates so frontend Settings/Onboarding UI and backend `/api/auth/preferences*` + `/api/auth/password` routes stay synchronized.
 
 ---
 

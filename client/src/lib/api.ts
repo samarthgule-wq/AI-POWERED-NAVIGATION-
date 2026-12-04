@@ -90,7 +90,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   auth: {
-    register: (payload: { email: string; password: string; fullName: string }) =>
+    register: (payload: {
+      email: string;
+      password: string;
+      fullName: string;
+      modes?: AccessibilityMode[];
+      onboarded?: boolean;
+      onboardingStatus?: 'PENDING' | 'COMPLETED' | 'SKIPPED';
+    }) =>
       request<{ user: PublicUser; token: string }>('/auth/register', {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -101,10 +108,58 @@ export const api = {
         body: JSON.stringify(payload),
       }),
     me: () => request<{ user: PublicUser }>('/auth/me'),
+    getPreferences: () =>
+      request<{
+        userId: string;
+        onboarded: boolean;
+        onboardingStatus: 'PENDING' | 'COMPLETED' | 'SKIPPED';
+        preferences: UserPreferences;
+        updatedAt: string;
+      }>('/auth/preferences'),
+    getProfileConfig: () =>
+      request<{
+        userId: string;
+        onboarded: boolean;
+        onboardingStatus: 'PENDING' | 'COMPLETED' | 'SKIPPED';
+        preferences: UserPreferences;
+        profileConfig: Record<string, unknown>;
+        updatedAt: string;
+      }>('/auth/preferences/config'),
     updatePreferences: (
       payload: Partial<UserPreferences> & { fullName?: string; onboarded?: boolean }
     ) =>
-      request<{ user: PublicUser }>('/auth/preferences', {
+      request<{ user: PublicUser; preferences?: UserPreferences; updatedAt?: string }>(
+        '/auth/preferences',
+        {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        }
+      ),
+    patchPreferences: (
+      payload: Partial<UserPreferences> & { fullName?: string; onboarded?: boolean }
+    ) =>
+      request<{ user: PublicUser; preferences: UserPreferences; updatedAt: string }>(
+        '/auth/preferences',
+        {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        }
+      ),
+    updateProfiles: (payload: {
+      modes: AccessibilityMode[];
+      activeExperience?: UserPreferences['activeExperience'];
+      onboarded?: boolean;
+      onboardingStatus?: 'PENDING' | 'COMPLETED' | 'SKIPPED';
+    }) =>
+      request<{ user: PublicUser; preferences: UserPreferences; updatedAt: string }>(
+        '/auth/preferences/profiles',
+        {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        }
+      ),
+    changePassword: (payload: { currentPassword: string; newPassword: string }) =>
+      request<{ updated: boolean }>('/auth/password', {
         method: 'PUT',
         body: JSON.stringify(payload),
       }),
@@ -231,6 +286,10 @@ export const api = {
       request<{ entry: NavigationHistoryItem }>('/history', {
         method: 'POST',
         body: JSON.stringify(payload),
+      }),
+    clear: () =>
+      request<{ deleted: boolean; deletedCount: number }>('/history', {
+        method: 'DELETE',
       }),
     listDestinations: () =>
       request<{ destinations: SavedDestination[] }>('/history/destinations'),

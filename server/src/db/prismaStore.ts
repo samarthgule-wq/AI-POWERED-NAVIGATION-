@@ -47,7 +47,10 @@ export class PrismaStore {
       avoidStairs: boolean;
       avoidSteepSlopes: boolean;
       preferRampsElevators: boolean;
+      onboardingCompleted?: boolean;
+      onboardingStatus?: string;
       profileDetailsJson?: string;
+      updatedAt?: Date;
     } | null;
   }): PublicUser {
     let details: Partial<UserPreferences> = {};
@@ -58,6 +61,11 @@ export class PrismaStore {
         details = {};
       }
     }
+    const statusFromCol =
+      u.preferences?.onboardingStatus === 'COMPLETED' ||
+      u.preferences?.onboardingStatus === 'SKIPPED'
+        ? u.preferences.onboardingStatus
+        : 'PENDING';
     return {
       id: u.id,
       email: u.email,
@@ -65,6 +73,9 @@ export class PrismaStore {
       role: u.role as UserRole,
       onboarded: u.onboarded,
       createdAt: u.createdAt.toISOString(),
+      preferencesUpdatedAt: u.preferences?.updatedAt
+        ? u.preferences.updatedAt.toISOString()
+        : u.createdAt.toISOString(),
       preferences: u.preferences
         ? {
             modes: u.preferences.modes as AccessibilityMode[],
@@ -78,6 +89,7 @@ export class PrismaStore {
             avoidStairs: u.preferences.avoidStairs,
             avoidSteepSlopes: u.preferences.avoidSteepSlopes,
             preferRampsElevators: u.preferences.preferRampsElevators,
+            onboardingStatus: statusFromCol,
             ...details,
           }
         : {
@@ -92,20 +104,29 @@ export class PrismaStore {
             avoidStairs: true,
             avoidSteepSlopes: true,
             preferRampsElevators: true,
+            onboardingStatus: 'PENDING',
           },
     };
   }
 
   async createUser(input: CreateUserInput): Promise<PublicUser> {
+    const initialModes =
+      input.modes && input.modes.length > 0 ? input.modes : (['STANDARD'] as AccessibilityMode[]);
+    const onboarded = Boolean(input.onboarded);
+    const onboardingStatus =
+      input.onboardingStatus ?? (onboarded ? 'COMPLETED' : 'PENDING');
     const user = await this.prisma.user.create({
       data: {
         email: input.email.trim().toLowerCase(),
         passwordHash: hashPassword(input.password),
         fullName: input.fullName.trim(),
         role: input.role ?? 'USER',
+        onboarded,
         preferences: {
           create: {
-            modes: ['STANDARD'],
+            modes: initialModes as never,
+            onboardingCompleted: onboarded,
+            onboardingStatus,
           },
         },
       },
@@ -156,6 +177,13 @@ export class PrismaStore {
       }),
       ...prefs,
     };
+    const nextOnboarded =
+      options?.onboarded !== undefined ? options.onboarded : existing?.onboarded ?? false;
+    const nextOnboardingStatus =
+      prefs.onboardingStatus ??
+      existing?.preferences.onboardingStatus ??
+      (nextOnboarded ? 'COMPLETED' : 'PENDING');
+    merged.onboardingStatus = nextOnboardingStatus;
     const profileDetailsJson = JSON.stringify({
       textSize: merged.textSize,
       hearingPreferences: merged.hearingPreferences,
@@ -165,6 +193,7 @@ export class PrismaStore {
       alertSettings: merged.alertSettings,
       otherRequirementsNote: merged.otherRequirementsNote,
       activeExperience: merged.activeExperience,
+      onboardingStatus: nextOnboardingStatus,
     });
     const updated = await this.prisma.user.update({
       where: { id: userId },
@@ -185,6 +214,8 @@ export class PrismaStore {
               avoidStairs: prefs.avoidStairs ?? true,
               avoidSteepSlopes: prefs.avoidSteepSlopes ?? true,
               preferRampsElevators: prefs.preferRampsElevators ?? true,
+              onboardingCompleted: nextOnboarded,
+              onboardingStatus: nextOnboardingStatus,
               profileDetailsJson,
             },
             update: {
@@ -207,6 +238,12 @@ export class PrismaStore {
               ...(prefs.preferRampsElevators !== undefined
                 ? { preferRampsElevators: prefs.preferRampsElevators }
                 : {}),
+              ...(options?.onboarded !== undefined
+                ? { onboardingCompleted: options.onboarded }
+                : {}),
+              ...(prefs.onboardingStatus !== undefined
+                ? { onboardingStatus: prefs.onboardingStatus }
+                : {}),
               profileDetailsJson,
             },
           },
@@ -215,6 +252,14 @@ export class PrismaStore {
       include: { preferences: true },
     });
     return this.mapUser(updated);
+  }
+
+  async updateUserPassword(userId: string, newPassword: string): Promise<boolean> {
+    const res = await this.prisma.user.updateMany({
+      where: { id: userId },
+      data: { passwordHash: hashPassword(newPassword) },
+    });
+    return res.count > 0;
   }
 
   async listFacilities(filters?: {
@@ -538,6 +583,13 @@ export class PrismaStore {
       id: r.id,
       createdAt: r.createdAt.toISOString(),
     };
+  }
+
+  async clearNavigationHistory(userId: string): Promise<number> {
+    const res = await this.prisma.navigationHistory.deleteMany({
+      where: { userId },
+    });
+    return res.count;
   }
 
   async listSavedDestinations(userId: string): Promise<SavedDestination[]> {

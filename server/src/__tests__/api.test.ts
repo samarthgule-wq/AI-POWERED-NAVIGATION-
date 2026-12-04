@@ -681,3 +681,209 @@ test('TEST 6: CORS preflight and POST error responses allow configured Vercel pr
     'https://ai-powered-navigation.vercel.app'
   );
 });
+
+test('TEST 7: Preference GET/PATCH/config endpoints, invalid profile validation, IDOR guard, and re-login persistence', async () => {
+  // Unauthorized requests to new preference/password/history endpoints must fail with 401
+  assert.equal((await requestApp(app, 'GET', '/api/auth/preferences')).status, 401);
+  assert.equal((await requestApp(app, 'GET', '/api/auth/preferences/config')).status, 401);
+  assert.equal(
+    (await requestApp(app, 'PATCH', '/api/auth/preferences', { body: { highContrast: true } }))
+      .status,
+    401
+  );
+  assert.equal(
+    (
+      await requestApp(app, 'PATCH', '/api/auth/preferences/profiles', {
+        body: { modes: ['DEAF'] },
+      })
+    ).status,
+    401
+  );
+  assert.equal(
+    (
+      await requestApp(app, 'PUT', '/api/auth/password', {
+        body: { currentPassword: 'x', newPassword: 'Password999!' },
+      })
+    ).status,
+    401
+  );
+
+  // Register two separate users
+  const email1 = `pref-user1-${Date.now()}@example.com`;
+  const email2 = `pref-user2-${Date.now()}@example.com`;
+  const reg1 = await requestApp(app, 'POST', '/api/auth/register', {
+    body: { email: email1, password: 'Password123!', fullName: 'Profile Owner' },
+  });
+  const reg2 = await requestApp(app, 'POST', '/api/auth/register', {
+    body: { email: email2, password: 'Password123!', fullName: 'Other User' },
+  });
+  assert.equal(reg1.status, 201);
+  assert.equal(reg2.status, 201);
+
+  const u1 = reg1.json<{ user: { id: string }; token: string }>();
+  const u2 = reg2.json<{ user: { id: string }; token: string }>();
+
+  // Skip optional onboarding cleanly
+  const skipRes = await requestApp(app, 'PATCH', '/api/auth/preferences/profiles', {
+    headers: { authorization: `Bearer ${u1.token}` },
+    body: { modes: ['STANDARD'], onboarded: true, onboardingStatus: 'SKIPPED' },
+  });
+  assert.equal(skipRes.status, 200);
+  const skipJson = skipRes.json<{
+    preferences: { modes: string[]; onboardingStatus: string };
+    profileConfig: { profileKey: string };
+    updatedAt: string;
+  }>();
+  assert.equal(skipJson.preferences.onboardingStatus, 'SKIPPED');
+  assert.equal(skipJson.profileConfig.profileKey, 'STANDARD_PROFILE');
+  assert.ok(skipJson.updatedAt);
+
+  // Invalid profile values must fail with 400
+  const invalidModeRes = await requestApp(app, 'PATCH', '/api/auth/preferences/profiles', {
+    headers: { authorization: `Bearer ${u1.token}` },
+    body: { modes: ['NOT_A_VALID_PROFILE'] },
+  });
+  assert.equal(invalidModeRes.status, 400);
+
+  const emptyModesRes = await requestApp(app, 'PATCH', '/api/auth/preferences/profiles', {
+    headers: { authorization: `Bearer ${u1.token}` },
+    body: { modes: [] },
+  });
+  assert.equal(emptyModesRes.status, 400);
+
+  const invalidVolRes = await requestApp(app, 'PATCH', '/api/auth/preferences', {
+    headers: { authorization: `Bearer ${u1.token}` },
+    body: { alertVolume: 200 },
+  });
+  assert.equal(invalidVolRes.status, 400);
+
+  // Cross-user IDOR attempt specifying another userId must fail with 403
+  const crossUserPatch = await requestApp(app, 'PATCH', '/api/auth/preferences', {
+    headers: { authorization: `Bearer ${u2.token}` },
+    body: { userId: u1.user.id, modes: ['DEAF'] },
+  });
+  assert.equal(crossUserPatch.status, 403);
+
+  // Update User 1 to combined profile + individual setting patch
+  const combinedRes = await requestApp(app, 'PATCH', '/api/auth/preferences/profiles', {
+    headers: { authorization: `Bearer ${u1.token}` },
+    body: {
+      modes: ['DEAF', 'BLIND', 'NON_SPEAKING'],
+      onboarded: true,
+      onboardingStatus: 'COMPLETED',
+    },
+  });
+  assert.equal(combinedRes.status, 200);
+
+  const patchIndividual = await requestApp(app, 'PATCH', '/api/auth/preferences', {
+    headers: { authorization: `Bearer ${u1.token}` },
+    body: { highContrast: true, reducedMotion: true, textSize: 'xlarge', largeText: true },
+  });
+  assert.equal(patchIndividual.status, 200);
+
+  // Verify GET /api/auth/preferences and GET /api/auth/preferences/config
+  const getPref = await requestApp(app, 'GET', '/api/auth/preferences', {
+    headers: { authorization: `Bearer ${u1.token}` },
+  });
+  assert.equal(getPref.status, 200);
+  const getPrefJson = getPref.json<{
+    userId: string;
+    onboarded: boolean;
+    onboardingStatus: string;
+    preferences: { modes: string[]; highContrast: boolean; reducedMotion: boolean };
+    updatedAt: string;
+  }>();
+  assert.equal(getPrefJson.userId, u1.user.id);
+  assert.equal(getPrefJson.onboarded, true);
+  assert.equal(getPrefJson.onboardingStatus, 'COMPLETED');
+  assert.deepEqual(getPrefJson.preferences.modes, ['DEAF', 'BLIND', 'NON_SPEAKING']);
+  assert.equal(getPrefJson.preferences.highContrast, true);
+  assert.equal(getPrefJson.preferences.reducedMotion, true);
+
+  const getCfg = await requestApp(app, 'GET', '/api/auth/preferences/config', {
+    headers: { authorization: `Bearer ${u1.token}` },
+  });
+  assert.equal(getCfg.status, 200);
+  const getCfgJson = getCfg.json<{
+    profileConfig: {
+      profileKey: string;
+      resolvedExperience: string;
+      activeDisabilities: string[];
+    };
+  }>();
+  assert.equal(getCfgJson.profileConfig.profileKey, 'COMBINED_PROFILE');
+  assert.equal(getCfgJson.profileConfig.resolvedExperience, 'COMBINED');
+  assert.deepEqual(getCfgJson.profileConfig.activeDisabilities, [
+    'BLIND',
+    'DEAF',
+    'NON_SPEAKING',
+  ]);
+
+  // Verify User 2 remained completely isolated
+  const getU2 = await requestApp(app, 'GET', '/api/auth/preferences', {
+    headers: { authorization: `Bearer ${u2.token}` },
+  });
+  assert.equal(getU2.status, 200);
+  assert.deepEqual(getU2.json<{ preferences: { modes: string[] } }>().preferences.modes, [
+    'STANDARD',
+  ]);
+
+  // Password update and persistence across fresh login
+  const wrongPwRes = await requestApp(app, 'PUT', '/api/auth/password', {
+    headers: { authorization: `Bearer ${u1.token}` },
+    body: { currentPassword: 'WrongPassword!', newPassword: 'NewPassword123!' },
+  });
+  assert.equal(wrongPwRes.status, 401);
+
+  const okPwRes = await requestApp(app, 'PUT', '/api/auth/password', {
+    headers: { authorization: `Bearer ${u1.token}` },
+    body: { currentPassword: 'Password123!', newPassword: 'NewPassword123!' },
+  });
+  assert.equal(okPwRes.status, 200);
+
+  const reloginRes = await requestApp(app, 'POST', '/api/auth/login', {
+    body: { email: email1, password: 'NewPassword123!' },
+  });
+  assert.equal(reloginRes.status, 200);
+  const reloginJson = reloginRes.json<{
+    user: { onboarded: boolean; preferences: { modes: string[]; highContrast: boolean } };
+  }>();
+  assert.equal(reloginJson.user.onboarded, true);
+  assert.deepEqual(reloginJson.user.preferences.modes, ['DEAF', 'BLIND', 'NON_SPEAKING']);
+  assert.equal(reloginJson.user.preferences.highContrast, true);
+});
+
+test('TEST 8: Navigation history accepts Blind/Deaf/Non-Speaking modes and supports per-user clear', async () => {
+  const email = `hist-modes-${Date.now()}@example.com`;
+  const reg = await requestApp(app, 'POST', '/api/auth/register', {
+    body: { email, password: 'Password123!', fullName: 'History Mode User', modes: ['DEAF'] },
+  });
+  assert.equal(reg.status, 201);
+  const { token, user } = reg.json<{ token: string; user: { preferences: { modes: string[] } } }>();
+  assert.deepEqual(user.preferences.modes, ['DEAF']);
+
+  for (const mode of ['BLIND', 'DEAF', 'NON_SPEAKING'] as const) {
+    const createHist = await requestApp(app, 'POST', '/api/history', {
+      headers: { authorization: `Bearer ${token}` },
+      body: {
+        routeId: null,
+        originLabel: 'Start',
+        destinationLabel: `Dest ${mode}`,
+        destinationLat: 37.779,
+        destinationLng: -122.418,
+        mode,
+        routeProfile: 'SAFEST',
+        distanceMeters: 420,
+        durationSeconds: 300,
+        accessibilityScore: 92,
+      },
+    });
+    assert.equal(createHist.status, 201);
+  }
+
+  const clearRes = await requestApp(app, 'DELETE', '/api/history', {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  assert.equal(clearRes.status, 200);
+  assert.equal(clearRes.json<{ deletedCount: number }>().deletedCount, 3);
+});

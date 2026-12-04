@@ -30,6 +30,9 @@ export interface CreateUserInput {
   password: string;
   fullName: string;
   role?: UserRole;
+  modes?: AccessibilityMode[];
+  onboarded?: boolean;
+  onboardingStatus?: 'PENDING' | 'COMPLETED' | 'SKIPPED';
 }
 
 export interface StoredUser extends PublicUser {
@@ -77,6 +80,8 @@ export class SqliteStore {
         avoid_stairs INTEGER NOT NULL DEFAULT 1,
         avoid_steep_slopes INTEGER NOT NULL DEFAULT 1,
         prefer_ramps_elevators INTEGER NOT NULL DEFAULT 1,
+        onboarding_completed INTEGER NOT NULL DEFAULT 0,
+        onboarding_status TEXT NOT NULL DEFAULT 'PENDING',
         profile_details_json TEXT NOT NULL DEFAULT '{}',
         updated_at TEXT NOT NULL
       );
@@ -252,6 +257,16 @@ export class SqliteStore {
     if (!cols.some((c) => c.name === 'profile_details_json')) {
       this.db.exec(
         `ALTER TABLE user_preferences ADD COLUMN profile_details_json TEXT NOT NULL DEFAULT '{}'`
+      );
+    }
+    if (!cols.some((c) => c.name === 'onboarding_completed')) {
+      this.db.exec(
+        `ALTER TABLE user_preferences ADD COLUMN onboarding_completed INTEGER NOT NULL DEFAULT 0`
+      );
+    }
+    if (!cols.some((c) => c.name === 'onboarding_status')) {
+      this.db.exec(
+        `ALTER TABLE user_preferences ADD COLUMN onboarding_status TEXT NOT NULL DEFAULT 'PENDING'`
       );
     }
   }
@@ -593,15 +608,24 @@ export class SqliteStore {
   private insertDefaultPreferences(
     userId: string,
     modes: AccessibilityMode[],
-    now: string
+    now: string,
+    onboardingCompleted = false,
+    onboardingStatus: 'PENDING' | 'COMPLETED' | 'SKIPPED' = 'PENDING'
   ): void {
     this.db
       .prepare(
         `INSERT INTO user_preferences
-         (id, user_id, modes_json, voice_instructions, high_contrast, large_text, reduced_motion, theme, preferred_language, alert_volume, avoid_stairs, avoid_steep_slopes, prefer_ramps_elevators, profile_details_json, updated_at)
-         VALUES (?, ?, ?, 1, 0, 0, 0, 'light', 'en', 85, 1, 1, 1, '{}', ?)`
+         (id, user_id, modes_json, voice_instructions, high_contrast, large_text, reduced_motion, theme, preferred_language, alert_volume, avoid_stairs, avoid_steep_slopes, prefer_ramps_elevators, onboarding_completed, onboarding_status, profile_details_json, updated_at)
+         VALUES (?, ?, ?, 1, 0, 0, 0, 'light', 'en', 85, 1, 1, 1, ?, ?, '{}', ?)`
       )
-      .run(crypto.randomUUID(), userId, JSON.stringify(modes), now);
+      .run(
+        crypto.randomUUID(),
+        userId,
+        JSON.stringify(modes),
+        onboardingCompleted ? 1 : 0,
+        onboardingStatus,
+        now
+      );
   }
 
   private mapPreferences(row: Record<string, unknown> | undefined): UserPreferences {
@@ -618,6 +642,7 @@ export class SqliteStore {
         avoidStairs: true,
         avoidSteepSlopes: true,
         preferRampsElevators: true,
+        onboardingStatus: 'PENDING',
       };
     }
     let details: Record<string, unknown> = {};
@@ -626,6 +651,10 @@ export class SqliteStore {
     } catch {
       details = {};
     }
+    const onboardingStatus =
+      row.onboarding_status === 'COMPLETED' || row.onboarding_status === 'SKIPPED'
+        ? row.onboarding_status
+        : 'PENDING';
     return {
       modes: JSON.parse(String(row.modes_json)) as AccessibilityMode[],
       voiceInstructions: Boolean(row.voice_instructions),
@@ -638,6 +667,7 @@ export class SqliteStore {
       avoidStairs: Boolean(row.avoid_stairs),
       avoidSteepSlopes: Boolean(row.avoid_steep_slopes),
       preferRampsElevators: Boolean(row.prefer_ramps_elevators),
+      onboardingStatus,
       ...(details as Partial<UserPreferences>),
     };
   }
@@ -647,13 +677,27 @@ export class SqliteStore {
     const id = crypto.randomUUID();
     const email = input.email.trim().toLowerCase();
     const role: UserRole = input.role ?? 'USER';
+    const initialModes: AccessibilityMode[] =
+      input.modes && input.modes.length > 0 ? input.modes : ['STANDARD'];
+    const onboarded = Boolean(input.onboarded);
+    const onboardingStatus =
+      input.onboardingStatus ?? (onboarded ? 'COMPLETED' : 'PENDING');
     this.db
       .prepare(
         `INSERT INTO users (id, email, password_hash, full_name, role, onboarded, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(id, email, hashPassword(input.password), input.fullName.trim(), role, now, now);
-    this.insertDefaultPreferences(id, ['STANDARD'], now);
+      .run(
+        id,
+        email,
+        hashPassword(input.password),
+        input.fullName.trim(),
+        role,
+        onboarded ? 1 : 0,
+        now,
+        now
+      );
+    this.insertDefaultPreferences(id, initialModes, now, onboarded, onboardingStatus);
     return this.getUserById(id)!;
   }
 
@@ -673,6 +717,9 @@ export class SqliteStore {
       role: row.role as UserRole,
       onboarded: Boolean(row.onboarded),
       createdAt: String(row.created_at),
+      preferencesUpdatedAt: prefRow?.updated_at
+        ? String(prefRow.updated_at)
+        : String(row.updated_at ?? row.created_at),
       preferences: this.mapPreferences(prefRow),
     };
   }
@@ -692,6 +739,9 @@ export class SqliteStore {
       role: row.role as UserRole,
       onboarded: Boolean(row.onboarded),
       createdAt: String(row.created_at),
+      preferencesUpdatedAt: prefRow?.updated_at
+        ? String(prefRow.updated_at)
+        : String(row.updated_at ?? row.created_at),
       preferences: this.mapPreferences(prefRow),
     };
   }
@@ -705,6 +755,13 @@ export class SqliteStore {
     if (!existing) return null;
     const now = new Date().toISOString();
     const merged: UserPreferences = { ...existing.preferences, ...prefs };
+    const nextOnboarded =
+      options?.onboarded !== undefined ? options.onboarded : existing.onboarded;
+    const nextOnboardingStatus =
+      prefs.onboardingStatus ??
+      existing.preferences.onboardingStatus ??
+      (nextOnboarded ? 'COMPLETED' : 'PENDING');
+    merged.onboardingStatus = nextOnboardingStatus;
     const profileDetails = {
       textSize: merged.textSize,
       hearingPreferences: merged.hearingPreferences,
@@ -714,6 +771,7 @@ export class SqliteStore {
       alertSettings: merged.alertSettings,
       otherRequirementsNote: merged.otherRequirementsNote,
       activeExperience: merged.activeExperience,
+      onboardingStatus: nextOnboardingStatus,
     };
 
     this.db
@@ -730,6 +788,8 @@ export class SqliteStore {
           avoid_stairs = ?,
           avoid_steep_slopes = ?,
           prefer_ramps_elevators = ?,
+          onboarding_completed = ?,
+          onboarding_status = ?,
           profile_details_json = ?,
           updated_at = ?
         WHERE user_id = ?`
@@ -746,6 +806,8 @@ export class SqliteStore {
         merged.avoidStairs ? 1 : 0,
         merged.avoidSteepSlopes ? 1 : 0,
         merged.preferRampsElevators ? 1 : 0,
+        nextOnboarded ? 1 : 0,
+        nextOnboardingStatus,
         JSON.stringify(profileDetails),
         now,
         userId
@@ -758,13 +820,21 @@ export class SqliteStore {
         )
         .run(
           options.fullName ?? existing.fullName,
-          options.onboarded !== undefined ? (options.onboarded ? 1 : 0) : existing.onboarded ? 1 : 0,
+          nextOnboarded ? 1 : 0,
           now,
           userId
         );
     }
 
     return this.getUserById(userId);
+  }
+
+  updateUserPassword(userId: string, newPassword: string): boolean {
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
+      .run(hashPassword(newPassword), now, userId);
+    return Number(res.changes ?? 0) > 0;
   }
 
   listFacilities(filters?: {
@@ -1094,6 +1164,13 @@ export class SqliteStore {
         now
       );
     return this.listNavigationHistory(input.userId).find((h) => h.id === id)!;
+  }
+
+  clearNavigationHistory(userId: string): number {
+    const res = this.db
+      .prepare('DELETE FROM navigation_history WHERE user_id = ?')
+      .run(userId);
+    return Number(res.changes ?? 0);
   }
 
   listSavedDestinations(userId: string): SavedDestination[] {

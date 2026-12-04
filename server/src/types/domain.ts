@@ -94,6 +94,7 @@ export interface UserPreferences {
   alertSettings?: AlertSettings;
   otherRequirementsNote?: string;
   activeExperience?: 'AUTO' | 'DEAF' | 'BLIND' | 'NON_SPEAKING' | 'COMBINED';
+  onboardingStatus?: 'PENDING' | 'COMPLETED' | 'SKIPPED';
 }
 
 export interface PublicUser {
@@ -103,6 +104,7 @@ export interface PublicUser {
   role: UserRole;
   onboarded: boolean;
   createdAt: string;
+  preferencesUpdatedAt?: string;
   preferences: UserPreferences;
 }
 

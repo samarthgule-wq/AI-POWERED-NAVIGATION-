@@ -478,7 +478,7 @@ export function LiveNavigationPage() {
 
         {/* Smart Rerouting, GPS & AI Vision Controls */}
         <div className="grid md:grid-cols-2 gap-4">
-          {!config.isBlind && !config.isNonSpeaking && (
+          {config.voiceNavigation === 'enabled' && !config.isBlind && (
             <VoiceAssistantWidget
               onRepeatDirections={handleRepeat}
               onPauseNavigation={() => setPaused(true)}
@@ -487,7 +487,13 @@ export function LiveNavigationPage() {
             />
           )}
 
-          <Card className={config.isBlind || config.isNonSpeaking ? 'md:col-span-2 flex flex-wrap items-center justify-between gap-3' : 'flex flex-wrap items-center justify-between gap-3'}>
+          <Card
+            className={
+              config.isBlind || config.voiceNavigation !== 'enabled'
+                ? 'md:col-span-2 flex flex-wrap items-center justify-between gap-3'
+                : 'flex flex-wrap items-center justify-between gap-3'
+            }
+          >
             <div className="flex flex-wrap gap-2">
               <Button
                 variant={trackingGps ? 'primary' : 'outline'}
@@ -496,14 +502,16 @@ export function LiveNavigationPage() {
               >
                 {trackingGps ? 'Live GPS Tracking: ON' : 'Enable Live GPS Watch'}
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => navigate('/vision')}
-              >
-                <Camera className="h-4 w-4" aria-hidden="true" />
-                Open AI Vision
-              </Button>
+              {config.cameraAssistance === 'enabled' && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => navigate('/vision')}
+                >
+                  <Camera className="h-4 w-4" aria-hidden="true" />
+                  Open AI Vision
+                </Button>
+              )}
               <Button
                 variant="outline"
                 size="sm"

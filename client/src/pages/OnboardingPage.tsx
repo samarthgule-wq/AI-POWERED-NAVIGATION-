@@ -228,13 +228,14 @@ export function OnboardingPage() {
         flashBanner: isDeafSelected ? hearing.visualAlerts : false,
       },
       activeExperience: 'AUTO',
+      onboardingStatus: 'COMPLETED',
     };
   }
 
   function handleContinueStep1() {
     if (selectedModes.length === 0 && !hasOther) {
       setError(
-        'Please select at least one option (A, B, C, or Other) or choose Skip for now.'
+        'Please select at least one option (A, B, C, or Other) or choose "Skip for now" to use Standard Accessible mode.'
       );
       return;
     }
@@ -242,26 +243,42 @@ export function OnboardingPage() {
     if (isDeafSelected || isBlindSelected || isNonSpeakingSelected) {
       setStep(2);
     } else {
-      void finishOnboarding();
+      void finishOnboarding(false);
     }
   }
 
-  async function finishOnboarding() {
+  async function finishOnboarding(skipped = false) {
     setError(null);
     setSaving(true);
-    const updated = buildUpdatedPreferences();
-    setPreferencesLocal(updated);
+    const updated: UserPreferences = skipped
+      ? {
+          ...preferences,
+          modes: ['STANDARD'],
+          voiceInstructions: true,
+          activeExperience: 'AUTO',
+          onboardingStatus: 'SKIPPED',
+        }
+      : buildUpdatedPreferences();
     try {
       if (user) {
         await updatePreferences({ ...updated, onboarded: true });
-        announce('Accessibility profile saved. Opening your personalized dashboard.', {
-          speak: updated.voiceInstructions,
-        });
+        announce(
+          skipped
+            ? 'Skipped accessibility setup. Opening standard dashboard.'
+            : 'Accessibility profile saved. Opening your personalized dashboard.',
+          {
+            speak: !skipped && updated.voiceInstructions,
+          }
+        );
+      } else {
+        setPreferencesLocal(updated);
       }
       navigate('/dashboard', { replace: true });
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Failed to save preferences.'
+        err instanceof Error
+          ? `${err.message} Previous settings were preserved.`
+          : 'Failed to save preferences. Please try again.'
       );
     } finally {
       setSaving(false);
@@ -441,7 +458,7 @@ export function OnboardingPage() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => void finishOnboarding()}
+                onClick={() => void finishOnboarding(true)}
                 disabled={saving}
               >
                 Skip for now
@@ -706,7 +723,7 @@ export function OnboardingPage() {
                 <Button
                   type="button"
                   variant="ghost"
-                  onClick={() => void finishOnboarding()}
+                  onClick={() => void finishOnboarding(false)}
                   disabled={saving}
                 >
                   Skip Questions
@@ -715,7 +732,7 @@ export function OnboardingPage() {
               <Button
                 type="button"
                 size="lg"
-                onClick={() => void finishOnboarding()}
+                onClick={() => void finishOnboarding(false)}
                 disabled={saving}
               >
                 {saving ? 'Saving Profile...' : 'Save & Open My Dashboard'}
