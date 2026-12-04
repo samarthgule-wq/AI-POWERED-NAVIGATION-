@@ -46,7 +46,7 @@ git push -u origin main
 4. In Render, set:
    - `CLIENT_ORIGIN` = `https://ai-powered-navigation.vercel.app`
    - `GEMINI_API_KEY` = your Google Gemini API key (server-only)
-   - `GEMINI_MODEL` = `gemini-2.5-flash` (optional override)
+   - `GEMINI_MODEL` = `gemini-3.5-flash` (optional override)
 4. Deploy. `client/vercel.json` handles SPA client-side route rewrites (`/dashboard`, `/routes`, `/navigate`, `/vision`, `/settings`, `/onboarding`, etc.) and sets `Permissions-Policy` for camera, microphone, and GPS over HTTPS.
 5. Verify both Vercel (`client/`) and Render (`server/`) redeploy after pushing updates so frontend Settings/Onboarding UI and backend `/api/auth/preferences*` + `/api/auth/password` routes stay synchronized.
 

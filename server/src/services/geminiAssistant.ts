@@ -81,14 +81,14 @@ export type GeminiInvoker = (params: {
   systemInstruction: string;
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
   abortSignal: AbortSignal;
-}) => Promise<string>;
+}) => Promise<string | { text: string; usedModel: string }>;
 
 async function defaultGeminiInvoker(params: {
   model: string;
   systemInstruction: string;
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
   abortSignal: AbortSignal;
-}): Promise<string> {
+}): Promise<{ text: string; usedModel: string }> {
   if (!env.geminiApiKey) {
     throw new AssistantServiceError(
       503,
@@ -100,7 +100,13 @@ async function defaultGeminiInvoker(params: {
 
   const ai = new GoogleGenAI({ apiKey: env.geminiApiKey });
   const candidateModels = [
-    ...new Set([params.model, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite']),
+    ...new Set([
+      params.model,
+      'gemini-3.5-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-2.5-flash',
+    ]),
   ];
 
   let lastErr: unknown = null;
@@ -113,9 +119,9 @@ async function defaultGeminiInvoker(params: {
           systemInstruction: params.systemInstruction,
           temperature: 0.3,
           maxOutputTokens: 1024,
-          thinkingConfig: modelName.includes('2.5')
-            ? { thinkingBudget: 0 }
-            : undefined,
+          ...(modelName.includes('2.5')
+            ? { thinkingConfig: { thinkingBudget: 0 } }
+            : {}),
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -170,7 +176,7 @@ async function defaultGeminiInvoker(params: {
           true
         );
       }
-      return text;
+      return { text, usedModel: modelName };
     } catch (err) {
       lastErr = err;
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -178,9 +184,13 @@ async function defaultGeminiInvoker(params: {
         typeof (err as { status?: unknown })?.status === 'number'
           ? (err as { status: number }).status
           : 0;
-      const isModelNotFound =
-        status === 404 || /not found|not supported for generateContent/i.test(errMsg);
-      if (isModelNotFound && modelName !== candidateModels[candidateModels.length - 1]) {
+      const shouldFailover =
+        status === 404 ||
+        status === 503 ||
+        /not found|not supported for generateContent|high demand|UNAVAILABLE/i.test(
+          errMsg
+        );
+      if (shouldFailover && modelName !== candidateModels[candidateModels.length - 1]) {
         continue;
       }
       throw err;
@@ -260,16 +270,23 @@ export async function processAssistantTurn(
   ];
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 14_000);
+  const timeout = setTimeout(() => controller.abort(), 22_000);
 
   let rawText: string;
+  let usedModel = env.geminiModel;
   try {
-    rawText = await invoker({
+    const invoked = await invoker({
       model: env.geminiModel,
       systemInstruction,
       contents,
       abortSignal: controller.signal,
     });
+    if (typeof invoked === 'string') {
+      rawText = invoked;
+    } else {
+      rawText = invoked.text;
+      usedModel = invoked.usedModel || env.geminiModel;
+    }
   } catch (err) {
     if (err instanceof AssistantServiceError) throw err;
 
@@ -362,6 +379,6 @@ export async function processAssistantTurn(
     targetUrl: routeCheck.allowed ? routeCheck.finalUrl : null,
     followUpSuggestions: (aiData.followUpSuggestions ?? []).slice(0, 3),
     shouldSpeak,
-    model: env.geminiModel,
+    model: usedModel,
   };
 }

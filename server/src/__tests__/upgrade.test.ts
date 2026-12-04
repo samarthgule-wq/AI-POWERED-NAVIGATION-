@@ -14,6 +14,7 @@ process.env.CLIENT_ORIGIN = 'https://ai-powered-navigation.vercel.app';
 delete process.env.GEMINI_API_KEY;
 
 const { createApp } = await import('../index.js');
+const { env } = await import('../config/env.js');
 const { searchPlaces, reverseGeocodeCoords, clearGeocodingCaches } = await import(
   '../services/geocoding.js'
 );
@@ -261,23 +262,29 @@ test('Assistant API enforces authentication, reports missing GEMINI_API_KEY clea
     user: import('../types/domain.js').PublicUser;
   }>();
 
-  // Status returns configured: false without exposing any key
-  const statusRes = await requestApp(app, 'GET', '/api/assistant/status', {
-    headers: { authorization: `Bearer ${token}` },
-  });
-  assert.equal(statusRes.status, 200);
-  const statusJson = statusRes.json<{ configured: boolean; allowedRoutes: Array<{ route: string }> }>();
-  assert.equal(statusJson.configured, false);
-  assert.ok(statusJson.allowedRoutes.some((r) => r.route === '/routes'));
-  assert.ok(!statusJson.allowedRoutes.some((r) => r.route === '/admin'));
+  // Status returns configured: false without exposing any key when missing
+  const originalKey = env.geminiApiKey;
+  env.geminiApiKey = '';
+  try {
+    const statusRes = await requestApp(app, 'GET', '/api/assistant/status', {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    assert.equal(statusRes.status, 200);
+    const statusJson = statusRes.json<{ configured: boolean; allowedRoutes: Array<{ route: string }> }>();
+    assert.equal(statusJson.configured, false);
+    assert.ok(statusJson.allowedRoutes.some((r) => r.route === '/routes'));
+    assert.ok(!statusJson.allowedRoutes.some((r) => r.route === '/admin'));
 
-  // Missing API key returns structured 503 error
-  const chatMissingKey = await requestApp(app, 'POST', '/api/assistant/chat', {
-    headers: { authorization: `Bearer ${token}` },
-    body: { message: 'What is this page?', currentPath: '/routes' },
-  });
-  assert.equal(chatMissingKey.status, 503);
-  assert.equal(chatMissingKey.json<{ code: string }>().code, 'MISSING_API_KEY');
+    // Missing API key returns structured 503 error
+    const chatMissingKey = await requestApp(app, 'POST', '/api/assistant/chat', {
+      headers: { authorization: `Bearer ${token}` },
+      body: { message: 'What is this page?', currentPath: '/routes' },
+    });
+    assert.equal(chatMissingKey.status, 503);
+    assert.equal(chatMissingKey.json<{ code: string }>().code, 'MISSING_API_KEY');
+  } finally {
+    env.geminiApiKey = originalKey;
+  }
 
   // Route registry blocks invented routes, JS injection, admin routes for USER, and unauth protected routes
   assert.equal(

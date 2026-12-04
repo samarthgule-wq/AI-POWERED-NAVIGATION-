@@ -35,7 +35,7 @@ services:
       - key: GEMINI_API_KEY
         sync: false # Set your Google Gemini API key securely in Render dashboard
       - key: GEMINI_MODEL
-        value: gemini-2.5-flash
+        value: gemini-3.5-flash
 
 databases:
   - name: naviguide-db

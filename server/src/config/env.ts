@@ -51,7 +51,7 @@ export const env = {
   overpassBaseUrl:
     process.env.OVERPASS_BASE_URL ?? 'https://overpass-api.de/api/interpreter',
   geminiApiKey: process.env.GEMINI_API_KEY?.trim() ?? '',
-  geminiModel: process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash',
+  geminiModel: process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash',
 };
 
 if (!env.jwtSecret || env.jwtSecret.length < 16) {

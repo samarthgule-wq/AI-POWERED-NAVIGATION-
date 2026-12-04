@@ -438,13 +438,13 @@ export async function searchPlaces(params: {
     const relaxedTokens = buildRelaxedTokens(clean);
     const recovered: GeocodeResult[] = [];
     for (const token of relaxedTokens.slice(0, 2)) {
-      const pTry = await queryPhoton(token, 4, params.biasLat, params.biasLng, fetchFn);
-      for (const item of pTry.items) {
+      const nTry = await queryNominatim(token, 4, fetchFn);
+      for (const item of nTry.items) {
         recovered.push({ ...item, isApproximateSuggestion: true });
       }
-      if (!pTry.ok || pTry.items.length === 0) {
-        const nTry = await queryNominatim(token, 4, fetchFn);
-        for (const item of nTry.items) {
+      if (!nTry.ok || nTry.items.length < 3) {
+        const pTry = await queryPhoton(token, 4, params.biasLat, params.biasLng, fetchFn);
+        for (const item of pTry.items) {
           recovered.push({ ...item, isApproximateSuggestion: true });
         }
       }
