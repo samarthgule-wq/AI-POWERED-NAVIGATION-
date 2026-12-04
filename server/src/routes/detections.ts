@@ -17,8 +17,12 @@ const detectionSchema = z.object({
 
 router.get('/', optionalAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
+    if (!req.auth?.userId) {
+      res.json({ detections: [] });
+      return;
+    }
     const db = getDb();
-    const detections = await db.listDetections(req.auth?.userId ?? null);
+    const detections = await db.listDetections(req.auth.userId);
     res.json({ detections });
   } catch (err) {
     next(err);

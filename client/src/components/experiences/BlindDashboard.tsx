@@ -22,8 +22,8 @@ import {
 import { api } from '../../lib/api';
 import {
   formatDistance,
+  getPermissionIfGrantedLocation,
   haversineDistanceMeters,
-  requestBrowserLocation,
   type GeolocationStatus,
 } from '../../lib/geo';
 import {
@@ -74,7 +74,8 @@ export function BlindDashboard() {
   }
 
   useEffect(() => {
-    void requestBrowserLocation().then((status) => {
+    void getPermissionIfGrantedLocation().then((status) => {
+      if (!status) return;
       setGeoStatus(status);
       if (status.state === 'DENIED') {
         announce('Location permission denied. You can still search destinations by voice or text.', {

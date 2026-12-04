@@ -27,7 +27,11 @@ import {
   useNotificationEngine,
 } from '../../contexts/AccessibilityContext';
 import { api } from '../../lib/api';
-import { requestBrowserLocation, type GeolocationStatus } from '../../lib/geo';
+import {
+  getPermissionIfGrantedLocation,
+  requestBrowserLocation,
+  type GeolocationStatus,
+} from '../../lib/geo';
 import {
   isSpeechRecognitionSupported,
   startLiveSpeechTranscription,
@@ -106,7 +110,9 @@ export function DeafDashboard() {
   });
 
   useEffect(() => {
-    void requestBrowserLocation().then(setGeoStatus);
+    void getPermissionIfGrantedLocation().then((status) => {
+      if (status) setGeoStatus(status);
+    });
     return () => {
       stopSttRef.current?.();
     };

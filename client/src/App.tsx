@@ -37,8 +37,8 @@ export function App() {
               <Routes>
                 <Route path="/" element={<LandingPage />} />
                 <Route path="/auth" element={<AuthPage />} />
-                <Route path="/login" element={<Navigate to="/auth" replace />} />
-                <Route path="/register" element={<Navigate to="/auth" replace />} />
+                <Route path="/login" element={<AuthPage defaultMode="login" />} />
+                <Route path="/register" element={<AuthPage defaultMode="register" />} />
                 <Route path="/onboarding" element={<OnboardingPage />} />
                 <Route path="/dashboard" element={<DashboardPage />} />
                 <Route path="/routes" element={<RoutePlannerPage />} />

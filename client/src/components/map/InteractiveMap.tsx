@@ -31,11 +31,27 @@ const facilityIcon = createDivIcon('linear-gradient(135deg,#12BFA5,#059669)', 'A
 const reportVerifiedIcon = createDivIcon('linear-gradient(135deg,#DC2626,#E11D48)', '!', 28);
 const reportPendingIcon = createDivIcon('linear-gradient(135deg,#FF9B54,#D97706)', '?', 26);
 
-function MapCenterUpdater({ center, zoom }: { center: [number, number]; zoom: number }) {
+function MapCenterUpdater({
+  center,
+  zoom,
+  boundsPoints,
+}: {
+  center: [number, number];
+  zoom: number;
+  boundsPoints: Array<[number, number]>;
+}) {
   const map = useMap();
   useEffect(() => {
+    if (boundsPoints.length >= 2) {
+      map.fitBounds(L.latLngBounds(boundsPoints), {
+        padding: [42, 42],
+        maxZoom: 16,
+        animate: false,
+      });
+      return;
+    }
     map.setView(center, zoom, { animate: false });
-  }, [center, zoom, map]);
+  }, [center, zoom, boundsPoints, map]);
   return null;
 }
 
@@ -83,6 +99,10 @@ export function InteractiveMap({
   onMapClick,
   ariaLabel = 'Interactive accessibility map powered by OpenStreetMap',
 }: InteractiveMapProps) {
+  const boundsPoints: Array<[number, number]> = [];
+  if (userLocation) boundsPoints.push(userLocation);
+  if (destination) boundsPoints.push([destination.lat, destination.lng]);
+
   return (
     <div
       className={`relative w-full overflow-hidden rounded-2xl border border-[var(--border-subtle)] shadow-inner ${heightClass}`}
@@ -95,7 +115,7 @@ export function InteractiveMap({
         scrollWheelZoom
         className="h-full w-full"
       >
-        <MapCenterUpdater center={center} zoom={zoom} />
+        <MapCenterUpdater center={center} zoom={zoom} boundsPoints={boundsPoints} />
         {onMapClick && <MapClickHandler onMapClick={onMapClick} />}
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'

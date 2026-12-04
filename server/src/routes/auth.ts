@@ -7,10 +7,18 @@ import {
   signAuthToken,
 } from '../middleware/auth.js';
 import { HttpError } from '../middleware/errorHandler.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
 import { buildServerAccessibilityConfig } from '../services/accessibilityConfig.js';
 import { verifyPassword } from '../utils/password.js';
 
 const router = Router();
+
+const authLimiter = createRateLimiter({
+  name: 'auth-attempt',
+  windowMs: 60_000,
+  maxRequests: 30,
+  message: 'Too many authentication attempts. Please wait a minute and try again.',
+});
 
 const accessibilityModeEnum = z.enum([
   'DEAF',
@@ -136,7 +144,7 @@ function assertOwnershipIfBodyContainsUserId(
   }
 }
 
-router.post('/register', async (req, res, next) => {
+router.post('/register', authLimiter, async (req, res, next) => {
   try {
     const data = registerSchema.parse(req.body);
     const db = getDb();
@@ -163,7 +171,7 @@ router.post('/register', async (req, res, next) => {
   }
 });
 
-router.post('/login', async (req, res, next) => {
+router.post('/login', authLimiter, async (req, res, next) => {
   try {
     const data = loginSchema.parse(req.body);
     const db = getDb();

@@ -33,7 +33,11 @@ import { Badge, Button, Card, FieldLabel, Input, Select } from '../../components
 import { useAuth } from '../../contexts/AuthContext';
 import { useAccessibility, useNotificationEngine } from '../../contexts/AccessibilityContext';
 import { api } from '../../lib/api';
-import { requestBrowserLocation, type GeolocationStatus } from '../../lib/geo';
+import {
+  getPermissionIfGrantedLocation,
+  requestBrowserLocation,
+  type GeolocationStatus,
+} from '../../lib/geo';
 import {
   getAvailableVoices,
   isSpeechSynthesisSupported,
@@ -189,7 +193,9 @@ export function NonSpeakingDashboard() {
   });
 
   useEffect(() => {
-    void requestBrowserLocation().then(setGeoStatus);
+    void getPermissionIfGrantedLocation().then((status) => {
+      if (status) setGeoStatus(status);
+    });
     const loadVoices = () => setVoices(getAvailableVoices());
     loadVoices();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertOctagon,
@@ -7,6 +7,7 @@ import {
   ArrowUp,
   Camera,
   CheckCircle2,
+  Clock,
   Map as MapIcon,
   Maximize2,
   Navigation,
@@ -43,7 +44,12 @@ import {
 } from '../contexts/AccessibilityContext';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
-import { formatDistance, formatDuration } from '../lib/geo';
+import {
+  distancePointToPolylineMeters,
+  formatDistance,
+  formatDuration,
+  haversineDistanceMeters,
+} from '../lib/geo';
 import { speakText, stopSpeaking } from '../lib/speech';
 import { VIBRATION_PATTERNS } from '../lib/alertEngine';
 
@@ -89,56 +95,51 @@ export function LiveNavigationPage() {
   const [completed, setCompleted] = useState(false);
   const [showMapForBlind, setShowMapForBlind] = useState(false);
   const [showHelpCard, setShowHelpCard] = useState<string | null>(null);
+  const [gpsNotice, setGpsNotice] = useState<string | null>(null);
+  const offRouteCooldownRef = useRef(0);
 
   const currentStep = session?.route.steps[stepIndex] ?? null;
 
-  // Dynamic step announcement adapted to the active profile via Notification Engine
-  useEffect(() => {
-    if (!session || !currentStep || paused || completed) return;
-    notify({
-      title: `Step ${stepIndex + 1} of ${session.route.steps.length}`,
-      message: `${currentStep.instruction} (${formatDistance(currentStep.distanceMeters)})`,
-      priority: 'MEDIUM',
-      category: 'NAVIGATION',
-      vibrationPattern: [...VIBRATION_PATTERNS.ROUTE_CHANGE],
-      dedupeKey: `nav-step-${session.route.id}-${stepIndex}`,
-    });
-  }, [stepIndex, paused, completed, session, currentStep, notify]);
+  const { remainingDistanceMeters, remainingDurationSeconds, estimatedArrivalTime } =
+    useMemo(() => {
+      if (!session) {
+        return {
+          remainingDistanceMeters: 0,
+          remainingDurationSeconds: 0,
+          estimatedArrivalTime: '--:--',
+        };
+      }
+      if (completed) {
+        return {
+          remainingDistanceMeters: 0,
+          remainingDurationSeconds: 0,
+          estimatedArrivalTime: 'Arrived',
+        };
+      }
+      const steps = session.route.steps;
+      let dist = 0;
+      let dur = 0;
+      for (let i = stepIndex; i < steps.length; i++) {
+        dist += steps[i].distanceMeters;
+        dur += steps[i].durationSeconds;
+      }
+      if (steps.length === 0) {
+        dist = session.route.distanceMeters;
+        dur = session.route.durationSeconds;
+      }
+      const etaDate = new Date(Date.now() + dur * 1000);
+      return {
+        remainingDistanceMeters: Math.max(0, Math.round(dist)),
+        remainingDurationSeconds: Math.max(0, Math.round(dur)),
+        estimatedArrivalTime: etaDate.toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+      };
+    }, [session, stepIndex, completed]);
 
-  useEffect(() => {
-    if (!trackingGps || !navigator.geolocation) return;
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        setLivePos([pos.coords.latitude, pos.coords.longitude]);
-      },
-      () => {
-        setTrackingGps(false);
-      },
-      { enableHighAccuracy: true, maximumAge: 5000 }
-    );
-    return () => navigator.geolocation.clearWatch(watchId);
-  }, [trackingGps]);
-
-  function handleRepeat() {
-    if (currentStep) {
-      announce(
-        `${currentStep.instruction}. Distance ${formatDistance(currentStep.distanceMeters)}.`,
-        { speak: config.spokenAlerts !== 'disabled' || config.isBlind }
-      );
-    }
-  }
-
-  function handleNextStep() {
-    if (!session) return;
-    if (stepIndex < session.route.steps.length - 1) {
-      setStepIndex((i) => i + 1);
-    } else {
-      void handleCompleteTrip();
-    }
-  }
-
-  async function handleCompleteTrip() {
-    if (!session) return;
+  const handleCompleteTrip = useCallback(async () => {
+    if (!session || completed) return;
     setCompleted(true);
     notify({
       title: 'Destination Reached',
@@ -167,6 +168,145 @@ export function LiveNavigationPage() {
       } catch {
         // non-blocking if offline
       }
+    }
+  }, [session, completed, notify, user, primaryMode, rerouteCount]);
+
+  // Dynamic step announcement adapted to the active profile via Notification Engine
+  useEffect(() => {
+    if (!session || !currentStep || paused || completed) return;
+    notify({
+      title: `Step ${stepIndex + 1} of ${session.route.steps.length}`,
+      message: `${currentStep.instruction} (${formatDistance(currentStep.distanceMeters)})`,
+      priority: 'MEDIUM',
+      category: 'NAVIGATION',
+      vibrationPattern: [...VIBRATION_PATTERNS.ROUTE_CHANGE],
+      dedupeKey: `nav-step-${session.route.id}-${stepIndex}`,
+    });
+  }, [stepIndex, paused, completed, session, currentStep, notify]);
+
+  useEffect(() => {
+    if (!trackingGps) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsNotice('Live GPS tracking is unsupported in this browser.');
+      setTrackingGps(false);
+      return;
+    }
+    setGpsNotice(null);
+    const watchId = navigator.geolocation.watchPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setLivePos([lat, lng]);
+        setGpsNotice(null);
+
+        if (!session || paused || completed) return;
+
+        // Check arrival within 25 meters of destination
+        const distToDest = haversineDistanceMeters(
+          lat,
+          lng,
+          session.destination.lat,
+          session.destination.lng
+        );
+        if (distToDest <= 25) {
+          await handleCompleteTrip();
+          return;
+        }
+
+        // Check off-route deviation (>65m from polyline, 20s cooldown)
+        const deviation = distancePointToPolylineMeters(
+          lat,
+          lng,
+          session.route.coordinates
+        );
+        const now = Date.now();
+        if (deviation > 65 && now - offRouteCooldownRef.current > 20_000) {
+          offRouteCooldownRef.current = now;
+          setRerouteBanner(
+            `You moved ${Math.round(deviation)}m off route. Recalculating path from your live GPS position...`
+          );
+          try {
+            const replanned = await api.routes.plan({
+              origin: { lat, lng, label: 'Current GPS Position' },
+              destination: session.destination,
+              mode: primaryMode,
+              preferences: {
+                avoidStairs: preferences.avoidStairs,
+                avoidSteepSlopes: preferences.avoidSteepSlopes,
+                preferRampsElevators: preferences.preferRampsElevators,
+              },
+            });
+            const updatedRoute =
+              replanned.routes.find((r) => r.profile === session.route.profile) ??
+              replanned.routes[0];
+            if (updatedRoute) {
+              const nextSession: StoredActiveRoute = {
+                ...session,
+                origin: { lat, lng, label: 'Current GPS Position' },
+                route: updatedRoute,
+              };
+              setSession(nextSession);
+              localStorage.setItem(ACTIVE_ROUTE_KEY, JSON.stringify(nextSession));
+              setStepIndex(0);
+              setRerouteCount((c) => c + 1);
+              setRerouteBanner(
+                `Off-route recalculation complete. Updated distance: ${formatDistance(updatedRoute.distanceMeters)}.`
+              );
+              notify({
+                title: 'Route Recalculated',
+                message: `Updated path from your current position (${formatDistance(updatedRoute.distanceMeters)} remaining).`,
+                priority: 'HIGH',
+                category: 'NAVIGATION',
+                vibrationPattern: [...VIBRATION_PATTERNS.ROUTE_CHANGE],
+                dedupeKey: `offroute-${now}`,
+              });
+            }
+          } catch {
+            setRerouteBanner(
+              'You moved off route, but live route recalculation could not reach the server. Check connectivity.'
+            );
+          }
+        }
+      },
+      (err) => {
+        setTrackingGps(false);
+        setGpsNotice(
+          err.code === err.PERMISSION_DENIED
+            ? 'GPS permission denied. Enable location access to track live position and auto-reroute.'
+            : 'GPS signal unavailable right now. Continue using step controls below.'
+        );
+      },
+      { enableHighAccuracy: true, maximumAge: 5000 }
+    );
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [
+    trackingGps,
+    session,
+    paused,
+    completed,
+    primaryMode,
+    preferences.avoidStairs,
+    preferences.avoidSteepSlopes,
+    preferences.preferRampsElevators,
+    notify,
+    handleCompleteTrip,
+  ]);
+
+  function handleRepeat() {
+    if (currentStep) {
+      announce(
+        `${currentStep.instruction}. Distance ${formatDistance(currentStep.distanceMeters)}.`,
+        { speak: config.spokenAlerts !== 'disabled' || config.isBlind }
+      );
+    }
+  }
+
+  function handleNextStep() {
+    if (!session) return;
+    if (stepIndex < session.route.steps.length - 1) {
+      setStepIndex((i) => i + 1);
+    } else {
+      void handleCompleteTrip();
     }
   }
 
@@ -272,6 +412,14 @@ export function LiveNavigationPage() {
       subtitle={`${session.origin.label} → ${session.destination.label}`}
     >
       <div className="space-y-5">
+        {gpsNotice && (
+          <div
+            role="status"
+            className="rounded-2xl border border-amber-500/40 bg-amber-500/12 p-3.5 text-xs sm:text-sm font-medium text-amber-900 dark:text-amber-200"
+          >
+            {gpsNotice}
+          </div>
+        )}
         {rerouteBanner && (
           <div
             role="alert"
@@ -317,11 +465,19 @@ export function LiveNavigationPage() {
               )}
               {paused && <Badge tone="amber">Paused</Badge>}
             </div>
-            <span className="text-sm font-medium text-slate-200">
-              {formatDistance(session.route.distanceMeters)} &bull;{' '}
-              {formatDuration(session.route.durationSeconds)}
+            <span className="text-sm font-medium text-slate-200 inline-flex items-center gap-2">
+              <Clock className="h-4 w-4 text-[#25C9E8]" aria-hidden="true" />
+              Remaining: <strong>{formatDistance(remainingDistanceMeters)}</strong> &bull;{' '}
+              {formatDuration(remainingDurationSeconds)} &bull; ETA{' '}
+              <strong>{estimatedArrivalTime}</strong>
             </span>
           </div>
+
+          {session.route.accessibilityWarning && (
+            <div className="rounded-xl bg-amber-500/20 border border-amber-400/40 px-3 py-2 text-xs text-amber-100">
+              {session.route.accessibilityWarning}
+            </div>
+          )}
 
           {!completed && session.route.steps.length > 0 && (
             <div className="space-y-1.5">

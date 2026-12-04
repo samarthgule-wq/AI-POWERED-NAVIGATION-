@@ -210,10 +210,45 @@ export function scoreCandidateRoute(
     explanationParts.push(`${nearbyFacilities.length} accessible facility point(s) within 120m.`);
   }
 
+  const knownTagCount = [
+    stairsSource !== 'UNKNOWN',
+    rampsSource !== 'UNKNOWN',
+    surfaceSource !== 'UNKNOWN',
+    slopeSource !== 'UNKNOWN',
+    crossingsSource !== 'UNKNOWN',
+  ].filter(Boolean).length;
+
+  let accessibilityVerification: 'VERIFIED' | 'ESTIMATED' | 'UNKNOWN' = 'UNKNOWN';
+  if (candidate.dataSource === 'OSM_OSRM' && (stairsCount !== null || rampsAvailable !== null) && knownTagCount >= 2) {
+    accessibilityVerification = 'VERIFIED';
+  } else if (candidate.dataSource === 'OSM_OSRM' && (knownTagCount >= 1 || nearbyFacilities.length > 0 || activeBarriers.length > 0)) {
+    accessibilityVerification = 'ESTIMATED';
+  } else if (candidate.dataSource === 'FALLBACK_ESTIMATE' && (nearbyFacilities.length > 0 || activeBarriers.length > 0)) {
+    accessibilityVerification = 'ESTIMATED';
+  }
+
+  let accessibilityWarning: string | undefined;
+  if (accessibilityVerification === 'UNKNOWN') {
+    accessibilityWarning =
+      mode === 'WHEELCHAIR' || avoidStairs
+        ? 'Normal pedestrian route — step-free wheelchair ramps, stairs, and surface tags are UNKNOWN in OpenStreetMap for this street.'
+        : 'Accessibility attributes are currently unmapped in OpenStreetMap for this path.';
+  } else if (accessibilityVerification === 'ESTIMATED') {
+    accessibilityWarning =
+      mode === 'WHEELCHAIR' || avoidStairs
+        ? 'Partial accessibility metadata only — verify ramps, curb cuts, and surface conditions on site before proceeding.'
+        : undefined;
+  }
+
   const profileTitles: Record<ScoredRouteOption['profile'], string> = {
-    SAFEST: 'Safest Accessible Route',
-    FASTEST: 'Fastest Respecting Restrictions',
-    BALANCED: 'Balanced Route',
+    SAFEST:
+      accessibilityVerification === 'VERIFIED'
+        ? 'Safest Verified Accessible Route'
+        : mode === 'WHEELCHAIR' || avoidStairs
+          ? 'Lowest-Risk Pedestrian Route (Access Unverified)'
+          : 'Safest Recommended Route',
+    FASTEST: 'Fastest Pedestrian Route',
+    BALANCED: 'Balanced Pedestrian Route',
   };
 
   return {
@@ -244,6 +279,8 @@ export function scoreCandidateRoute(
     })),
     factors,
     explanation: explanationParts.join(' '),
+    accessibilityVerification,
+    accessibilityWarning,
     dataSource: candidate.dataSource,
     isFallbackEstimate: candidate.dataSource === 'FALLBACK_ESTIMATE',
   };

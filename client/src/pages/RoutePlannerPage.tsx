@@ -6,10 +6,10 @@ import {
   CheckCircle2,
   Crosshair,
   HelpCircle,
+  MapPin,
   Maximize2,
   Navigation,
   Route,
-  Search,
   ShieldCheck,
   SlidersHorizontal,
   Volume2,
@@ -18,14 +18,13 @@ import {
 import type { GeocodeResult, ScoredRouteOption } from '../types';
 import { AppShell } from '../components/layout/AppShell';
 import { InteractiveMap } from '../components/map/InteractiveMap';
+import { PlaceAutocompleteInput } from '../components/map/PlaceAutocompleteInput';
 import { VoiceAssistantWidget } from '../components/voice/VoiceAssistantWidget';
 import {
   Badge,
   Button,
   Card,
   EmptyState,
-  FieldLabel,
-  Input,
   Skeleton,
   ToggleSwitch,
 } from '../components/ui/Primitives';
@@ -35,7 +34,12 @@ import {
   useNotificationEngine,
 } from '../contexts/AccessibilityContext';
 import { api } from '../lib/api';
-import { formatDistance, formatDuration, requestBrowserLocation } from '../lib/geo';
+import {
+  formatDistance,
+  formatDuration,
+  haversineDistanceMeters,
+  requestBrowserLocation,
+} from '../lib/geo';
 import { offlineDb } from '../lib/offlineDb';
 import { speakText } from '../lib/speech';
 
@@ -53,6 +57,7 @@ export function RoutePlannerPage() {
     null
   );
   const [originSearchResults, setOriginSearchResults] = useState<GeocodeResult[]>([]);
+  const [originGpsAccuracy, setOriginGpsAccuracy] = useState<number | null>(null);
 
   const [destQuery, setDestQuery] = useState(searchParams.get('q') ?? '');
   const [destLabel, setDestLabel] = useState(searchParams.get('destLabel') ?? '');
@@ -64,6 +69,7 @@ export function RoutePlannerPage() {
       : null;
   });
   const [destResults, setDestResults] = useState<GeocodeResult[]>([]);
+  const [mapPinTarget, setMapPinTarget] = useState<'auto' | 'origin' | 'dest'>('auto');
 
   // Legitimate route-level mobility filters (separated from account accessibility profile)
   const [avoidStairs, setAvoidStairs] = useState(preferences.avoidStairs);
@@ -100,22 +106,39 @@ export function RoutePlannerPage() {
 
   const useCurrentGps = useCallback(
     async (speak = true): Promise<{ lat: number; lng: number; label: string } | null> => {
-      setLocationNotice('Requesting browser GPS...');
+      setLocationNotice('Requesting browser GPS location...');
       const res = await requestBrowserLocation();
       if (res.state === 'GRANTED') {
-        const label = `Current GPS (${res.coords.lat.toFixed(4)}, ${res.coords.lng.toFixed(4)})`;
+        const fallbackLabel = `GPS (${res.coords.lat.toFixed(4)}, ${res.coords.lng.toFixed(4)})`;
         setOriginCoords({ lat: res.coords.lat, lng: res.coords.lng });
-        setOriginLabel(label);
+        setOriginGpsAccuracy(res.coords.accuracy ?? null);
+        setOriginLabel(fallbackLabel);
         setOriginSearchResults([]);
-        setLocationNotice(null);
+        setLocationNotice('Resolving your street address...');
+
+        let humanLabel = fallbackLabel;
+        try {
+          const rev = await api.routes.reverseGeocode(res.coords.lat, res.coords.lng);
+          humanLabel = rev.label || fallbackLabel;
+          setOriginLabel(humanLabel);
+        } catch {
+          // keep coordinate fallback label
+        }
+
+        setLocationNotice(
+          res.coords.accuracy && res.coords.accuracy > 150
+            ? `GPS accuracy is ±${res.coords.accuracy}m (low accuracy). You can refine your starting point on the map or by typing an address.`
+            : null
+        );
         if (speak) {
-          announce('Using current GPS location as starting point.', {
+          announce(`Using your current location: ${humanLabel}`, {
             speak: config.spokenAlerts === 'enabled',
           });
         }
-        return { lat: res.coords.lat, lng: res.coords.lng, label };
+        return { lat: res.coords.lat, lng: res.coords.lng, label: humanLabel };
       }
       if (res.state === 'DENIED' || res.state === 'UNAVAILABLE') {
+        setOriginGpsAccuracy(null);
         setLocationNotice(res.reason);
         if (speak && config.isBlind) {
           announce(res.reason, { speak: true });
@@ -142,21 +165,39 @@ export function RoutePlannerPage() {
   }, [useCurrentGps]);
 
   const searchAddress = useCallback(
-    async (query: string, target: 'origin' | 'dest'): Promise<GeocodeResult[]> => {
+    async (
+      query: string,
+      target: 'origin' | 'dest'
+    ): Promise<{ results: GeocodeResult[]; approximateOnly: boolean }> => {
       const clean = query.trim();
-      if (clean.length < 2) return [];
+      if (clean.length < 2) return { results: [], approximateOnly: false };
       setError(null);
       try {
-        const res = await api.routes.geocode(clean);
+        const res = await api.routes.geocode(clean, {
+          lat: originCoords?.lat,
+          lng: originCoords?.lng,
+          limit: 8,
+        });
         if (target === 'origin') {
           setOriginSearchResults(res.results);
           if (res.results.length === 0) {
-            setError(`No starting location matched "${clean}". Try adding city or street details.`);
+            setError(
+              res.message ??
+                `No starting location matched "${clean}". Try adding city or street details, or tap the map.`
+            );
           }
         } else {
           setDestResults(res.results);
           if (res.results.length === 0) {
-            const msg = `Destination "${clean}" could not be found. Try another street, landmark, or pick on the map.`;
+            const msg =
+              res.message ??
+              `Destination "${clean}" could not be found. Try another street, landmark, or pick on the map.`;
+            setError(msg);
+            if (config.isBlind) announce(msg, { speak: true });
+          } else if (res.approximateSuggestionsOnly) {
+            const msg =
+              res.message ??
+              `Exact destination "${clean}" could not be verified. Select one of the suggested matches or pick directly on the map.`;
             setError(msg);
             if (config.isBlind) announce(msg, { speak: true });
           } else if (config.isBlind) {
@@ -166,15 +207,21 @@ export function RoutePlannerPage() {
             );
           }
         }
-        return res.results;
-      } catch {
-        const msg = 'Address search failed. Check connectivity or pick a verified place below.';
+        return {
+          results: res.results,
+          approximateOnly: Boolean(res.approximateSuggestionsOnly),
+        };
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Address search failed. Check connectivity and tap Retry, or pick on the map.';
         setError(msg);
         if (config.isBlind) announce(msg, { speak: true });
-        return [];
+        return { results: [], approximateOnly: false };
       }
     },
-    [announce, config.isBlind]
+    [announce, config.isBlind, originCoords?.lat, originCoords?.lng]
   );
 
   // Keep destination synced cleanly with URL searchParams (?destLat&destLng&destLabel or ?q=)
@@ -283,15 +330,17 @@ export function RoutePlannerPage() {
       : null;
 
     if (!resolvedOrigin && originLabel.trim().length >= 2) {
-      const originMatches = await searchAddress(originLabel.trim(), 'origin');
-      if (originMatches[0]) {
+      const originSearch = await searchAddress(originLabel.trim(), 'origin');
+      const topOrigin = originSearch.results[0];
+      if (topOrigin && !originSearch.approximateOnly && !topOrigin.isApproximateSuggestion) {
         resolvedOrigin = {
-          lat: originMatches[0].lat,
-          lng: originMatches[0].lng,
-          label: originMatches[0].label,
+          lat: topOrigin.lat,
+          lng: topOrigin.lng,
+          label: topOrigin.label,
         };
         setOriginCoords({ lat: resolvedOrigin.lat, lng: resolvedOrigin.lng });
         setOriginLabel(resolvedOrigin.label);
+        setOriginSearchResults([]);
       } else {
         return;
       }
@@ -323,16 +372,18 @@ export function RoutePlannerPage() {
         if (config.isBlind) announce(msg, { speak: true });
         return;
       }
-      const destMatches = await searchAddress(typedDest, 'dest');
-      if (destMatches[0]) {
+      const destSearch = await searchAddress(typedDest, 'dest');
+      const topDest = destSearch.results[0];
+      if (topDest && !destSearch.approximateOnly && !topDest.isApproximateSuggestion) {
         resolvedDest = {
-          lat: destMatches[0].lat,
-          lng: destMatches[0].lng,
-          label: destMatches[0].label,
+          lat: topDest.lat,
+          lng: topDest.lng,
+          label: topDest.label,
         };
         setDestCoords({ lat: resolvedDest.lat, lng: resolvedDest.lng });
         setDestLabel(resolvedDest.label);
         setDestQuery(resolvedDest.label);
+        setDestResults([]);
       } else {
         return;
       }
@@ -365,11 +416,65 @@ export function RoutePlannerPage() {
   const selectedRoute =
     routes.find((r) => r.id === selectedRouteId) ?? routes[0] ?? null;
 
+  const hasMapPoint = Boolean(originCoords || destCoords);
   const mapCenter: [number, number] = originCoords
     ? [originCoords.lat, originCoords.lng]
     : destCoords
       ? [destCoords.lat, destCoords.lng]
-      : [37.7785, -122.4175];
+      : [20, 0];
+
+  const nearbyQuickFacilities = React.useMemo(() => {
+    const all = facilitiesQuery.data ?? [];
+    if (!originCoords) return [];
+    return all
+      .filter(
+        (f) =>
+          haversineDistanceMeters(
+            originCoords.lat,
+            originCoords.lng,
+            f.latitude,
+            f.longitude
+          ) <= 25_000
+      )
+      .slice(0, 4);
+  }, [facilitiesQuery.data, originCoords]);
+
+  async function handleMapPinSelect(lat: number, lng: number) {
+    const targetMode: 'origin' | 'dest' =
+      mapPinTarget === 'origin'
+        ? 'origin'
+        : mapPinTarget === 'dest'
+          ? 'dest'
+          : !originCoords
+            ? 'origin'
+            : 'dest';
+
+    const fallbackLabel = `Map Pin (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+    if (targetMode === 'origin') {
+      setOriginCoords({ lat, lng });
+      setOriginLabel(fallbackLabel);
+      setOriginSearchResults([]);
+      setRoutes([]);
+    } else {
+      setDestCoords({ lat, lng });
+      setDestLabel(fallbackLabel);
+      setDestQuery(fallbackLabel);
+      setDestResults([]);
+      setRoutes([]);
+    }
+
+    try {
+      const rev = await api.routes.reverseGeocode(lat, lng);
+      if (targetMode === 'origin') {
+        setOriginLabel(rev.label);
+      } else {
+        setDestLabel(rev.label);
+        setDestQuery(rev.label);
+      }
+    } catch {
+      // keep fallback coordinate label
+    }
+  }
 
   const subtitleByProfile =
     config.navigationPresentation === 'AUDIO_FIRST'
@@ -421,147 +526,144 @@ export function RoutePlannerPage() {
 
             <form onSubmit={handlePlanRoutes} className="space-y-4">
               <div className="space-y-2">
-                <FieldLabel htmlFor="origin-input">Starting Location</FieldLabel>
-                <div className="flex gap-2">
-                  <Input
-                    id="origin-input"
-                    value={originLabel}
-                    onChange={(e) => {
-                      setOriginLabel(e.target.value);
-                      setOriginCoords(null);
-                      setOriginSearchResults([]);
-                      setRoutes([]);
-                    }}
-                    placeholder="Enter starting address or click GPS button"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => void searchAddress(originLabel, 'origin')}
-                    aria-label="Search starting address"
-                  >
-                    <Search className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => void useCurrentGps(true)}
-                    aria-label="Use current GPS location"
-                    title="Use Current GPS"
-                  >
-                    <Crosshair className="h-4 w-4 text-[#12BFA5]" />
-                  </Button>
-                </div>
+                <PlaceAutocompleteInput
+                  id="origin-input"
+                  label="Starting Location"
+                  value={originLabel}
+                  placeholder="Enter starting city, street, landmark or click GPS"
+                  hasConfirmedSelection={Boolean(originCoords)}
+                  biasCoords={destCoords}
+                  results={originSearchResults}
+                  onResultsChange={setOriginSearchResults}
+                  onChangeText={(val) => {
+                    setOriginLabel(val);
+                    setOriginCoords(null);
+                    setOriginGpsAccuracy(null);
+                    setOriginSearchResults([]);
+                    setRoutes([]);
+                  }}
+                  onSelectPlace={(r) => {
+                    setOriginCoords({ lat: r.lat, lng: r.lng });
+                    setOriginLabel(r.label);
+                    setOriginGpsAccuracy(null);
+                    setOriginSearchResults([]);
+                    setLocationNotice(null);
+                    setRoutes([]);
+                    if (config.isBlind) announce(`Origin set to ${r.label}`, { speak: true });
+                  }}
+                  onPickOnMap={() => setMapPinTarget('origin')}
+                  listAriaLabel="Starting location matches"
+                  searchButtonAriaLabel="Search starting address"
+                  onAnnouncement={(msg) => {
+                    if (config.isBlind) announce(msg, { speak: true });
+                  }}
+                  rightAdornment={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void useCurrentGps(true)}
+                      aria-label="Use current GPS location"
+                      title="Use Current GPS"
+                    >
+                      <Crosshair className="h-4 w-4 text-[#12BFA5]" />
+                    </Button>
+                  }
+                />
+                {originCoords && (
+                  <p className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1.5">
+                    <MapPin className="h-3 w-3 text-[#12BFA5]" aria-hidden="true" />
+                    <span>
+                      Origin pinned: {originCoords.lat.toFixed(4)}, {originCoords.lng.toFixed(4)}
+                      {originGpsAccuracy ? ` (±${originGpsAccuracy}m)` : ''}
+                    </span>
+                  </p>
+                )}
                 {locationNotice && (
                   <p className="text-xs rounded-xl bg-amber-500/12 border border-amber-500/25 px-3 py-2 text-amber-700 dark:text-amber-300">
                     {locationNotice} You can also search an address or pick a location on the map.
                   </p>
                 )}
-                {originSearchResults.length > 0 && (
-                  <ul className="elevated-card rounded-xl p-1.5 space-y-1 max-h-40 overflow-y-auto" aria-label="Starting location matches">
-                    {originSearchResults.map((r, i) => (
-                      <li key={i}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOriginCoords({ lat: r.lat, lng: r.lng });
-                            setOriginLabel(r.label);
-                            setOriginSearchResults([]);
-                            setRoutes([]);
-                            if (config.isBlind) announce(`Origin set to ${r.label}`, { speak: true });
-                          }}
-                          className="w-full text-left text-xs p-2.5 rounded-lg hover:bg-[#3867FF]/10 transition-colors cursor-pointer"
-                        >
-                          {r.label}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
               </div>
 
               <div className="space-y-2">
-                <FieldLabel htmlFor="dest-input">Destination</FieldLabel>
-                <div className="flex gap-2">
-                  <Input
-                    id="dest-input"
-                    value={destLabel || destQuery}
-                    onChange={(e) => {
-                      setDestLabel('');
-                      setDestCoords(null);
-                      setDestResults([]);
-                      setRoutes([]);
-                      setError(null);
-                      setDestQuery(e.target.value);
-                    }}
-                    placeholder="Enter hospital, transit station, street or landmark..."
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => void searchAddress(destLabel || destQuery, 'dest')}
-                    aria-label="Search destination"
-                  >
-                    <Search className="h-4 w-4" />
-                  </Button>
-                  {config.isNonSpeaking && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      aria-label="Show destination card to helper"
-                      onClick={() =>
-                        setCommCardText(
-                          `Please take me to this destination: ${destLabel || destQuery || 'shown on my map'}.`
-                        )
-                      }
-                    >
-                      <Maximize2 className="h-4 w-4 text-[#12BFA5]" />
-                    </Button>
-                  )}
-                </div>
-                {destResults.length > 0 && (
-                  <ul className="elevated-card rounded-xl p-1.5 space-y-1 max-h-44 overflow-y-auto" aria-label="Destination matches">
-                    {destResults.map((r, i) => (
-                      <li key={i}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const picked = { lat: r.lat, lng: r.lng, label: r.label };
-                            setDestCoords({ lat: r.lat, lng: r.lng });
-                            setDestLabel(r.label);
-                            setDestQuery(r.label);
-                            setDestResults([]);
-                            if (config.isBlind) {
-                              announce(`Destination set to ${r.label}`, { speak: true });
-                            }
-                            if (originCoords) {
-                              void executeRoutePlan(
-                                {
-                                  lat: originCoords.lat,
-                                  lng: originCoords.lng,
-                                  label: originLabel || 'Origin',
-                                },
-                                picked
-                              );
-                            }
-                          }}
-                          className="w-full text-left text-xs p-2.5 rounded-lg hover:bg-[#3867FF]/10 transition-colors cursor-pointer"
-                        >
-                          {r.label}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
+                <PlaceAutocompleteInput
+                  id="dest-input"
+                  label="Destination"
+                  value={destLabel || destQuery}
+                  placeholder="Enter any city, street, hospital, college or landmark..."
+                  hasConfirmedSelection={Boolean(destCoords)}
+                  biasCoords={originCoords}
+                  results={destResults}
+                  onResultsChange={setDestResults}
+                  onChangeText={(val) => {
+                    setDestLabel('');
+                    setDestCoords(null);
+                    setDestResults([]);
+                    setRoutes([]);
+                    setError(null);
+                    setDestQuery(val);
+                  }}
+                  onSelectPlace={(r) => {
+                    const picked = { lat: r.lat, lng: r.lng, label: r.label };
+                    setDestCoords({ lat: r.lat, lng: r.lng });
+                    setDestLabel(r.label);
+                    setDestQuery(r.label);
+                    setDestResults([]);
+                    setError(null);
+                    if (config.isBlind) {
+                      announce(`Destination set to ${r.label}`, { speak: true });
+                    }
+                    if (originCoords) {
+                      void executeRoutePlan(
+                        {
+                          lat: originCoords.lat,
+                          lng: originCoords.lng,
+                          label: originLabel || 'Origin',
+                        },
+                        picked
+                      );
+                    }
+                  }}
+                  onPickOnMap={() => setMapPinTarget('dest')}
+                  listAriaLabel="Destination matches"
+                  searchButtonAriaLabel="Search destination"
+                  onAnnouncement={(msg) => {
+                    if (config.isBlind) announce(msg, { speak: true });
+                  }}
+                  rightAdornment={
+                    config.isNonSpeaking ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        aria-label="Show destination card to helper"
+                        onClick={() =>
+                          setCommCardText(
+                            `Please take me to this destination: ${destLabel || destQuery || 'shown on my map'}.`
+                          )
+                        }
+                      >
+                        <Maximize2 className="h-4 w-4 text-[#12BFA5]" />
+                      </Button>
+                    ) : undefined
+                  }
+                />
+
+                {destCoords && (
+                  <p className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1.5">
+                    <MapPin className="h-3 w-3 text-[#8057F5]" aria-hidden="true" />
+                    <span>
+                      Destination pinned: {destCoords.lat.toFixed(4)}, {destCoords.lng.toFixed(4)}
+                    </span>
+                  </p>
                 )}
 
-                {/* Quick facility presets (works without interacting with map!) */}
-                {(facilitiesQuery.data?.length ?? 0) > 0 && (
+                {nearbyQuickFacilities.length > 0 && (
                   <div className="pt-1">
                     <p className="text-xs font-semibold text-[var(--text-secondary)] mb-2">
-                      Quick Select Verified Accessible Destinations:
+                      Nearby Verified Accessible Places:
                     </p>
                     <div className="flex flex-wrap gap-1.5">
-                      {facilitiesQuery.data!.slice(0, 4).map((f) => (
+                      {nearbyQuickFacilities.map((f) => (
                         <button
                           key={f.id}
                           type="button"
@@ -660,9 +762,31 @@ export function RoutePlannerPage() {
           {!config.isBlind && (
             <Card variant="elevated" className="lg:col-span-7 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Click anywhere on the map to pin origin (if unset) or destination.
-                </p>
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="font-semibold text-[var(--text-secondary)] mr-1">
+                    Click map sets:
+                  </span>
+                  {(['auto', 'origin', 'dest'] as const).map((target) => (
+                    <button
+                      key={target}
+                      type="button"
+                      onClick={() => setMapPinTarget(target)}
+                      className={`rounded-lg px-2.5 py-1 font-bold border transition-colors cursor-pointer ${
+                        mapPinTarget === target
+                          ? 'bg-[#3867FF] text-white border-[#3867FF]'
+                          : 'surface-card hover:border-[#3867FF]/50'
+                      }`}
+                    >
+                      {target === 'auto'
+                        ? !originCoords
+                          ? 'Auto (Start)'
+                          : 'Auto (Dest)'
+                        : target === 'origin'
+                          ? 'Starting Point'
+                          : 'Destination'}
+                    </button>
+                  ))}
+                </div>
                 <div className="flex items-center gap-2 text-xs">
                   <Badge tone="teal">Safest</Badge>
                   <Badge tone="blue">Balanced</Badge>
@@ -672,6 +796,7 @@ export function RoutePlannerPage() {
 
               <InteractiveMap
                 center={mapCenter}
+                zoom={hasMapPoint ? 15 : 2}
                 userLocation={originCoords ? [originCoords.lat, originCoords.lng] : null}
                 destination={
                   destCoords
@@ -688,13 +813,7 @@ export function RoutePlannerPage() {
                 selectedRouteId={selectedRouteId}
                 onSelectRoute={setSelectedRouteId}
                 onMapClick={(lat, lng) => {
-                  if (!originCoords) {
-                    setOriginCoords({ lat, lng });
-                    setOriginLabel(`Map Pin (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
-                  } else {
-                    setDestCoords({ lat, lng });
-                    setDestLabel(`Map Pin (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
-                  }
+                  void handleMapPinSelect(lat, lng);
                 }}
                 heightClass="h-[370px] sm:h-[440px]"
               />
@@ -769,9 +888,28 @@ export function RoutePlannerPage() {
                     <div className={`h-1.5 -mx-5 -mt-5 mb-3 bg-gradient-to-r ${profileAccent}`} aria-hidden="true" />
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <Badge tone={route.profile === 'SAFEST' ? 'teal' : route.profile === 'BALANCED' ? 'blue' : 'orange'}>
-                          {route.profile}
-                        </Badge>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge tone={route.profile === 'SAFEST' ? 'teal' : route.profile === 'BALANCED' ? 'blue' : 'orange'}>
+                            {route.profile}
+                          </Badge>
+                          {route.accessibilityVerification && (
+                            <Badge
+                              tone={
+                                route.accessibilityVerification === 'VERIFIED'
+                                  ? 'teal'
+                                  : route.accessibilityVerification === 'ESTIMATED'
+                                    ? 'amber'
+                                    : 'slate'
+                              }
+                            >
+                              {route.accessibilityVerification === 'VERIFIED'
+                                ? 'Verified Access'
+                                : route.accessibilityVerification === 'ESTIMATED'
+                                  ? 'Estimated Access'
+                                  : 'Access Unknown'}
+                            </Badge>
+                          )}
+                        </div>
                         <h3 className="text-base font-bold mt-2">{route.title}</h3>
                       </div>
                       <Badge tone={scoreTone}>{route.accessibilityScore}/100</Badge>
@@ -801,6 +939,12 @@ export function RoutePlannerPage() {
                     <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                       {route.explanation}
                     </p>
+
+                    {route.accessibilityWarning && (
+                      <div className="rounded-xl bg-amber-500/12 border border-amber-500/25 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-200">
+                        {route.accessibilityWarning}
+                      </div>
+                    )}
 
                     {route.isFallbackEstimate && (
                       <div className="rounded-xl bg-amber-500/12 border border-amber-500/25 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-200">

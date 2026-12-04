@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/client.js';
-import { AuthenticatedRequest, optionalAuth } from '../middleware/auth.js';
+import { AuthenticatedRequest, optionalAuth, requireAuth } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -11,10 +11,14 @@ const feedbackSchema = z.object({
   rating: z.number().int().min(1).max(5).default(5),
 });
 
-router.get('/', async (_req, res, next) => {
+router.get('/', requireAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
     const db = getDb();
-    const feedback = await db.listFeedback();
+    const allFeedback = await db.listFeedback();
+    const feedback =
+      req.auth!.role === 'ADMIN'
+        ? allFeedback
+        : allFeedback.filter((f) => f.userId === req.auth!.userId);
     res.json({ feedback });
   } catch (err) {
     next(err);

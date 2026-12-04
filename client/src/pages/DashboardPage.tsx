@@ -23,7 +23,11 @@ import { Badge, Button, Card, EmptyState, Input, Skeleton } from '../components/
 import { useAuth } from '../contexts/AuthContext';
 import { useAccessibility, useAccessibilityConfig } from '../contexts/AccessibilityContext';
 import { api } from '../lib/api';
-import { requestBrowserLocation, type GeolocationStatus } from '../lib/geo';
+import {
+  getPermissionIfGrantedLocation,
+  requestBrowserLocation,
+  type GeolocationStatus,
+} from '../lib/geo';
 import { offlineDb, type CachedDestination } from '../lib/offlineDb';
 
 const DEFAULT_MAP_CENTER: [number, number] = [37.7785, -122.4175];
@@ -34,6 +38,7 @@ function StandardDashboardContent() {
   const navigate = useNavigate();
 
   const [geoStatus, setGeoStatus] = useState<GeolocationStatus>({ state: 'IDLE' });
+  const [geoAddress, setGeoAddress] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [recentDestinations, setRecentDestinations] = useState<CachedDestination[]>([]);
 
@@ -53,17 +58,38 @@ function StandardDashboardContent() {
 
   useEffect(() => {
     offlineDb.getRecentDestinations().then(setRecentDestinations);
-    void handleDetectLocation(false);
+    void getPermissionIfGrantedLocation().then(async (status) => {
+      if (!status) return;
+      setGeoStatus(status);
+      if (status.state === 'GRANTED') {
+        try {
+          const rev = await api.routes.reverseGeocode(status.coords.lat, status.coords.lng);
+          setGeoAddress(rev.label);
+        } catch {
+          setGeoAddress(null);
+        }
+      }
+    });
   }, []);
 
   async function handleDetectLocation(speakResult = true) {
     setGeoStatus({ state: 'REQUESTING' });
     const status = await requestBrowserLocation();
     setGeoStatus(status);
-    if (status.state === 'GRANTED' && speakResult) {
-      announce(
-        `Location updated. Accuracy within ${status.coords.accuracy ?? 'unknown'} meters.`
-      );
+    if (status.state === 'GRANTED') {
+      let readable = `${status.coords.lat.toFixed(5)}, ${status.coords.lng.toFixed(5)}`;
+      try {
+        const rev = await api.routes.reverseGeocode(status.coords.lat, status.coords.lng);
+        readable = rev.label;
+        setGeoAddress(rev.label);
+      } catch {
+        setGeoAddress(null);
+      }
+      if (speakResult) {
+        announce(
+          `Location updated: ${readable}. Accuracy within ${status.coords.accuracy ?? 'unknown'} meters.`
+        );
+      }
     } else if (
       (status.state === 'DENIED' || status.state === 'UNAVAILABLE') &&
       speakResult
@@ -134,8 +160,7 @@ function StandardDashboardContent() {
               </h2>
               {geoStatus.state === 'GRANTED' ? (
                 <p className="text-sm text-[#0D9488] dark:text-[#5EEAD4] font-semibold">
-                  GPS Active: {geoStatus.coords.lat.toFixed(5)},{' '}
-                  {geoStatus.coords.lng.toFixed(5)} (&plusmn;
+                  GPS Active: {geoAddress ?? `${geoStatus.coords.lat.toFixed(5)}, ${geoStatus.coords.lng.toFixed(5)}`} (&plusmn;
                   {geoStatus.coords.accuracy}m)
                 </p>
               ) : geoStatus.state === 'REQUESTING' ? (

@@ -47,8 +47,11 @@ export const env = {
   osrmBaseUrl: process.env.OSRM_BASE_URL ?? 'https://router.project-osrm.org',
   nominatimBaseUrl:
     process.env.NOMINATIM_BASE_URL ?? 'https://nominatim.openstreetmap.org',
+  photonBaseUrl: process.env.PHOTON_BASE_URL ?? 'https://photon.komoot.io',
   overpassBaseUrl:
     process.env.OVERPASS_BASE_URL ?? 'https://overpass-api.de/api/interpreter',
+  geminiApiKey: process.env.GEMINI_API_KEY?.trim() ?? '',
+  geminiModel: process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash',
 };
 
 if (!env.jwtSecret || env.jwtSecret.length < 16) {

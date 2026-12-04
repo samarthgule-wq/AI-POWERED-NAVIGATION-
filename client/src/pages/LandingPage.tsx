@@ -21,6 +21,7 @@ import {
   Volume2,
   WifiOff,
 } from 'lucide-react';
+import { AiAssistantWidget } from '../components/assistant/AiAssistantWidget';
 import { NaviGuideLogo } from '../components/brand/NaviGuideLogo';
 import { Badge, Button, Card } from '../components/ui/Primitives';
 import { useAccessibility } from '../contexts/AccessibilityContext';
@@ -553,6 +554,7 @@ export function LandingPage() {
           </div>
         </div>
       </footer>
+      <AiAssistantWidget />
     </div>
   );
 }

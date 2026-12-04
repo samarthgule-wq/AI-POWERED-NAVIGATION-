@@ -638,7 +638,7 @@ export class PrismaStore {
 
   async listDetections(userId?: string | null): Promise<ObstacleDetectionRecord[]> {
     const rows = await this.prisma.obstacleDetection.findMany({
-      where: userId ? { userId } : undefined,
+      where: userId ? { userId } : { userId: null },
       orderBy: { createdAt: 'desc' },
       take: 50,
     });

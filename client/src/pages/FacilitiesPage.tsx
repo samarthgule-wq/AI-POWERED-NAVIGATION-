@@ -1,18 +1,26 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Crosshair,
+  Loader2,
   MapPin,
   MessageSquare,
   Plus,
   RefreshCw,
+  RotateCcw,
   Route,
   Star,
   Volume2,
 } from 'lucide-react';
-import type { AccessibilityFacility, FacilityCategory } from '../types';
+import type {
+  AccessibilityFacility,
+  FacilityCategory,
+  GeocodeResult,
+} from '../types';
 import { AppShell } from '../components/layout/AppShell';
 import { InteractiveMap } from '../components/map/InteractiveMap';
+import { PlaceAutocompleteInput } from '../components/map/PlaceAutocompleteInput';
 import {
   Badge,
   Button,
@@ -31,18 +39,29 @@ import {
   useNotificationEngine,
 } from '../contexts/AccessibilityContext';
 import { api } from '../lib/api';
-import { formatDistance, haversineDistanceMeters, requestBrowserLocation } from '../lib/geo';
+import {
+  formatDistance,
+  getPermissionIfGrantedLocation,
+  haversineDistanceMeters,
+  requestBrowserLocation,
+} from '../lib/geo';
 import { offlineDb } from '../lib/offlineDb';
 import { speakText } from '../lib/speech';
 
 const FACILITY_CATEGORIES: Array<{ value: FacilityCategory; label: string }> = [
   { value: 'HOSPITAL', label: 'Hospitals' },
   { value: 'PHARMACY', label: 'Pharmacies' },
-  { value: 'ACCESSIBLE_RESTROOM', label: 'Accessible Restrooms' },
+  { value: 'ACCESSIBLE_RESTROOM', label: 'Accessible Toilets' },
+  { value: 'PUBLIC_TOILET', label: 'Public Toilets' },
+  { value: 'BUS_STOP', label: 'Bus Stops' },
+  { value: 'RAILWAY_STATION', label: 'Railway Stations' },
+  { value: 'COLLEGE', label: 'Colleges' },
+  { value: 'RESTAURANT', label: 'Restaurants' },
+  { value: 'EMERGENCY_SERVICE', label: 'Emergency Services' },
   { value: 'RAMP', label: 'Ramps' },
   { value: 'ELEVATOR', label: 'Elevators' },
   { value: 'WHEELCHAIR_ENTRANCE', label: 'Accessible Entrances' },
-  { value: 'TRANSIT_STATION', label: 'Public Transport' },
+  { value: 'TRANSIT_STATION', label: 'Transit Stations' },
   { value: 'ACCESSIBLE_PARKING', label: 'Parking' },
   { value: 'PEDESTRIAN_CROSSING', label: 'Pedestrian Crossings' },
 ];
@@ -61,31 +80,106 @@ export function FacilitiesPage() {
     searchParams.get('category') ?? 'ALL'
   );
   const [userCoords, setUserCoords] = useState<[number, number] | null>(null);
+  const [areaLabel, setAreaLabel] = useState('');
+  const [areaResults, setAreaResults] = useState<GeocodeResult[]>([]);
   const [osmFacilities, setOsmFacilities] = useState<AccessibilityFacility[]>([]);
   const [osmNote, setOsmNote] = useState<string | null>(null);
+  const [osmLoading, setOsmLoading] = useState(false);
+  const [osmError, setOsmError] = useState<string | null>(null);
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [name, setName] = useState('');
   const [category, setCategory] = useState<FacilityCategory>('RAMP');
   const [address, setAddress] = useState('');
   const [details, setDetails] = useState('');
-  const [lat, setLat] = useState('37.7785');
-  const [lng, setLng] = useState('-122.4175');
+  const [lat, setLat] = useState('');
+  const [lng, setLng] = useState('');
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
 
-  useEffect(() => {
-    requestBrowserLocation().then((res) => {
+  const loadOsmNearbyForCoords = useCallback(
+    async (
+      targetLat: number,
+      targetLng: number,
+      catFilter: string
+    ) => {
+      setOsmLoading(true);
+      setOsmError(null);
+      setOsmNote('Querying OpenStreetMap Overpass for nearby facilities...');
+      try {
+        const res = await api.facilities.osmNearby(
+          targetLat,
+          targetLng,
+          2500,
+          catFilter !== 'ALL' ? (catFilter as FacilityCategory) : undefined
+        );
+        setOsmFacilities(res.osmFacilities);
+        if (!res.available) {
+          setOsmError(
+            res.message ||
+              'OpenStreetMap Overpass API is temporarily unreachable right now.'
+          );
+          setOsmNote(null);
+        } else {
+          setOsmNote(
+            res.osmFacilities.length > 0
+              ? `Loaded ${res.osmFacilities.length} nearby OpenStreetMap place(s) within 2.5 km.`
+              : 'No matching OpenStreetMap facilities found within 2.5 km for this category.'
+          );
+        }
+      } catch (err) {
+        setOsmError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to query nearby places right now.'
+        );
+        setOsmNote(null);
+      } finally {
+        setOsmLoading(false);
+      }
+    },
+    []
+  );
+
+  const activateGps = useCallback(
+    async (alreadyGrantedOnly = false) => {
+      const res = alreadyGrantedOnly
+        ? await getPermissionIfGrantedLocation()
+        : await requestBrowserLocation();
+      if (!res) return;
       if (res.state === 'GRANTED') {
         setUserCoords([res.coords.lat, res.coords.lng]);
         setLat(res.coords.lat.toFixed(5));
         setLng(res.coords.lng.toFixed(5));
+        try {
+          const rev = await api.routes.reverseGeocode(res.coords.lat, res.coords.lng);
+          setAreaLabel(rev.label);
+        } catch {
+          setAreaLabel(
+            `GPS (${res.coords.lat.toFixed(4)}, ${res.coords.lng.toFixed(4)})`
+          );
+        }
+        void loadOsmNearbyForCoords(res.coords.lat, res.coords.lng, selectedCategory);
+      } else if (res.state === 'DENIED' || res.state === 'UNAVAILABLE') {
+        setOsmError(res.reason);
       }
-    });
+    },
+    [loadOsmNearbyForCoords, selectedCategory]
+  );
+
+  useEffect(() => {
+    void activateGps(true);
   }, []);
+
+  useEffect(() => {
+    const paramCat = searchParams.get('category');
+    if (paramCat) {
+      setSelectedCategory(paramCat);
+    }
+  }, [searchParams]);
 
   const facilitiesQuery = useQuery({
     queryKey: ['facilities', selectedCategory],
@@ -108,19 +202,13 @@ export function FacilitiesPage() {
   });
 
   async function handleFetchOsmNearby() {
-    const center = userCoords ?? [37.7785, -122.4175];
-    setOsmNote('Querying OpenStreetMap Overpass API...');
-    try {
-      const res = await api.facilities.osmNearby(center[0], center[1], 1500);
-      setOsmFacilities(res.osmFacilities);
-      setOsmNote(
-        res.available
-          ? `Loaded ${res.osmFacilities.length} live OpenStreetMap accessibility point(s).`
-          : 'Live Overpass API unreachable right now; showing database-verified facilities.'
+    if (!userCoords) {
+      setOsmError(
+        'Select your city/area above or tap "Use My GPS" first so we search near your actual location.'
       );
-    } catch {
-      setOsmNote('Unable to query Overpass API right now.');
+      return;
     }
+    await loadOsmNearbyForCoords(userCoords[0], userCoords[1], selectedCategory);
   }
 
   async function handleCreateFacility(e: React.FormEvent) {
@@ -170,20 +258,99 @@ export function FacilitiesPage() {
     }
   }
 
-  const combinedFacilities = [
-    ...(facilitiesQuery.data ?? []),
-    ...osmFacilities.filter((o) =>
-      selectedCategory === 'ALL' ? true : o.category === selectedCategory
-    ),
-  ];
+  const combinedFacilities = useMemo(() => {
+    const merged = [
+      ...osmFacilities.filter((o) =>
+        selectedCategory === 'ALL' ? true : o.category === selectedCategory
+      ),
+      ...(facilitiesQuery.data ?? []),
+    ];
+    if (!userCoords) return merged;
+    return merged
+      .map((fac) => ({
+        fac,
+        distanceMeters: haversineDistanceMeters(
+          userCoords[0],
+          userCoords[1],
+          fac.latitude,
+          fac.longitude
+        ),
+      }))
+      .sort((a, b) => a.distanceMeters - b.distanceMeters)
+      .map((entry) => entry.fac);
+  }, [osmFacilities, facilitiesQuery.data, selectedCategory, userCoords]);
 
   return (
     <AppShell
-      title="Nearby Accessibility Facilities"
-      subtitle="Explore verified ramps, elevators, step-free entrances, restrooms, hospitals, and transit stations."
+      title="Nearby Accessible Places & Facilities"
+      subtitle="Search hospitals, pharmacies, toilets, transit stops, colleges, restaurants, ramps & elevators near you."
     >
       <div className="space-y-6">
         <Card variant="elevated" className="space-y-4">
+          {/* Search Area or Use Current GPS */}
+          <div className="grid md:grid-cols-12 gap-3 items-end pb-3 border-b border-[var(--border-subtle)]">
+            <div className="md:col-span-8">
+              <PlaceAutocompleteInput
+                id="facilities-area-search"
+                label="Search Area or City for Nearby Places"
+                value={areaLabel}
+                placeholder="Type your neighborhood, city (e.g. Mangalore), or tap Use My GPS"
+                hasConfirmedSelection={Boolean(userCoords && areaLabel)}
+                results={areaResults}
+                onResultsChange={setAreaResults}
+                onChangeText={(val) => {
+                  setAreaLabel(val);
+                  setUserCoords(null);
+                  setAreaResults([]);
+                }}
+                onSelectPlace={(place) => {
+                  setUserCoords([place.lat, place.lng]);
+                  setLat(place.lat.toFixed(5));
+                  setLng(place.lng.toFixed(5));
+                  setAreaLabel(place.label);
+                  setAreaResults([]);
+                  void loadOsmNearbyForCoords(place.lat, place.lng, selectedCategory);
+                }}
+                listAriaLabel="Area suggestions for nearby places"
+                searchButtonAriaLabel="Search area for nearby places"
+                rightAdornment={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void activateGps(false)}
+                    aria-label="Use my GPS location for nearby places"
+                  >
+                    <Crosshair className="h-4 w-4 text-[#12BFA5]" aria-hidden="true" />
+                    <span className="hidden sm:inline">Use My GPS</span>
+                  </Button>
+                }
+              />
+            </div>
+            <div className="md:col-span-4 flex flex-wrap gap-2 justify-start md:justify-end">
+              <Button
+                size="md"
+                variant="primary"
+                onClick={handleFetchOsmNearby}
+                disabled={osmLoading}
+              >
+                {osmLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                )}
+                Find Nearby Places
+              </Button>
+              <Button
+                size="md"
+                variant="outline"
+                onClick={() => setShowAddForm((v) => !v)}
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Add Place
+              </Button>
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-2">
               <Button
@@ -198,53 +365,73 @@ export function FacilitiesPage() {
                   key={cat.value}
                   size="sm"
                   variant={selectedCategory === cat.value ? 'primary' : 'outline'}
-                  onClick={() => setSelectedCategory(cat.value)}
+                  onClick={() => {
+                    setSelectedCategory(cat.value);
+                    if (userCoords) {
+                      void loadOsmNearbyForCoords(userCoords[0], userCoords[1], cat.value);
+                    }
+                  }}
                 >
                   {cat.label}
                 </Button>
               ))}
             </div>
 
-            <div className="flex flex-wrap gap-2">
-              {(isBlind || preferences.voiceInstructions) && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    const ref = userCoords ?? [37.7785, -122.4175];
-                    const msg = combinedFacilities
-                      .slice(0, 5)
-                      .map((f) => {
-                        const d = Math.round(
-                          haversineDistanceMeters(ref[0], ref[1], f.latitude, f.longitude)
-                        );
-                        return `${f.name}, ${formatDistance(d)} away at ${f.address}`;
-                      })
-                      .join('. ');
-                    speakText(msg || 'No facilities found in this category.', {
-                      volume: preferences.alertVolume,
-                      lang: preferences.preferredLanguage,
-                    });
-                  }}
-                >
-                  <Volume2 className="h-4 w-4" aria-hidden="true" />
-                  Speak List
-                </Button>
-              )}
-              <Button size="sm" variant="outline" onClick={handleFetchOsmNearby}>
-                <RefreshCw className="h-4 w-4 text-[#25C9E8]" aria-hidden="true" />
-                Sync OSM Nearby
-              </Button>
+            {(isBlind || preferences.voiceInstructions) && (
               <Button
                 size="sm"
-                variant="primary"
-                onClick={() => setShowAddForm((v) => !v)}
+                variant="secondary"
+                onClick={() => {
+                  const msg = combinedFacilities
+                    .slice(0, 5)
+                    .map((f) => {
+                      const d = userCoords
+                        ? formatDistance(
+                            Math.round(
+                              haversineDistanceMeters(
+                                userCoords[0],
+                                userCoords[1],
+                                f.latitude,
+                                f.longitude
+                              )
+                            )
+                          )
+                        : '';
+                      return `${f.name}${d ? `, ${d} away` : ''} at ${f.address}. ${f.accessibilitySummary ?? f.details}`;
+                    })
+                    .join(' ');
+                  speakText(msg || 'No facilities found in this category.', {
+                    volume: preferences.alertVolume,
+                    lang: preferences.preferredLanguage,
+                  });
+                }}
               >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                Add Facility
+                <Volume2 className="h-4 w-4" aria-hidden="true" />
+                Speak List
               </Button>
-            </div>
+            )}
           </div>
+
+          {osmError && (
+            <div
+              role="alert"
+              className="rounded-xl bg-red-500/12 border border-red-500/30 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300 flex flex-wrap items-center justify-between gap-2"
+            >
+              <span>{osmError}</span>
+              {userCoords && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void loadOsmNearbyForCoords(userCoords[0], userCoords[1], selectedCategory)
+                  }
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Retry
+                </Button>
+              )}
+            </div>
+          )}
 
           {osmNote && (
             <p className="text-xs font-medium rounded-xl bg-[#25C9E8]/10 border border-[#25C9E8]/25 px-3 py-2 text-[var(--text-secondary)]">
@@ -349,13 +536,18 @@ export function FacilitiesPage() {
 
           {!config.isBlind && (
             <InteractiveMap
-              center={userCoords ?? [37.7785, -122.4175]}
+              center={userCoords ?? [20, 0]}
+              zoom={userCoords ? 14 : 2}
               userLocation={userCoords}
               facilities={combinedFacilities}
               onMapClick={(clickLat, clickLng) => {
                 if (showAddForm) {
                   setLat(clickLat.toFixed(5));
                   setLng(clickLng.toFixed(5));
+                } else {
+                  setUserCoords([clickLat, clickLng]);
+                  setAreaLabel(`Selected Area (${clickLat.toFixed(4)}, ${clickLng.toFixed(4)})`);
+                  void loadOsmNearbyForCoords(clickLat, clickLng, selectedCategory);
                 }
               }}
               heightClass="h-[340px]"
@@ -376,7 +568,19 @@ export function FacilitiesPage() {
           />
         ) : (
         <div className="grid md:grid-cols-2 gap-4">
-          {combinedFacilities.map((fac) => (
+          {combinedFacilities.map((fac) => {
+            const distMeters = userCoords
+              ? haversineDistanceMeters(
+                  userCoords[0],
+                  userCoords[1],
+                  fac.latitude,
+                  fac.longitude
+                )
+              : null;
+            const accessStatus =
+              fac.accessibilityStatus ??
+              (fac.verificationStatus === 'VERIFIED' ? 'VERIFIED' : 'UNKNOWN');
+            return (
             <Card key={fac.id} variant="elevated" className="space-y-3 hover:-translate-y-0.5 transition-all">
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -384,19 +588,26 @@ export function FacilitiesPage() {
                     <Badge tone="blue">{fac.category.replace(/_/g, ' ')}</Badge>
                     <Badge
                       tone={
-                        fac.verificationStatus === 'VERIFIED'
+                        accessStatus === 'VERIFIED'
                           ? 'teal'
-                          : fac.verificationStatus === 'PENDING'
+                          : accessStatus === 'ESTIMATED'
                             ? 'orange'
                             : 'slate'
                       }
                     >
-                      {fac.verificationStatus} &bull; {fac.source}
+                      {accessStatus === 'VERIFIED'
+                        ? 'Accessibility Verified'
+                        : accessStatus === 'ESTIMATED'
+                          ? 'Partial Access Data'
+                          : 'Accessibility Unknown'} &bull; {fac.source}
                     </Badge>
+                    {distMeters !== null && (
+                      <Badge tone="purple">{formatDistance(distMeters)}</Badge>
+                    )}
                   </div>
                   <h3 className="text-base font-bold tracking-tight">{fac.name}</h3>
                   <p className="text-xs text-[var(--text-secondary)] flex items-center gap-1 mt-0.5">
-                    <MapPin className="h-3.5 w-3.5 text-[#3867FF]" aria-hidden="true" />
+                    <MapPin className="h-3.5 w-3.5 text-[#3867FF] shrink-0" aria-hidden="true" />
                     {fac.address}
                   </p>
                 </div>
@@ -494,7 +705,8 @@ export function FacilitiesPage() {
                 </div>
               )}
             </Card>
-          ))}
+            );
+          })}
         </div>
         )}
 

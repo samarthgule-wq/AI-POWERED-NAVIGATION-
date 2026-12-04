@@ -1,0 +1,652 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { PublicUser, UserPreferences } from '../types';
+import {
+  AccessibilityProvider,
+  DEFAULT_PREFERENCES,
+} from '../contexts/AccessibilityContext';
+import { AuthProvider } from '../contexts/AuthContext';
+import { NetworkProvider } from '../contexts/NetworkContext';
+import { AppShell } from '../components/layout/AppShell';
+import { RoutePlannerPage } from '../pages/RoutePlannerPage';
+import { FacilitiesPage } from '../pages/FacilitiesPage';
+import { LiveNavigationPage } from '../pages/LiveNavigationPage';
+import { validateClientRouteTarget } from '../lib/pageRegistry';
+
+function makeUser(
+  overrides?: Omit<Partial<PublicUser>, 'preferences'> & {
+    preferences?: Partial<UserPreferences>;
+  }
+): PublicUser {
+  const { preferences: prefOverrides, ...rest } = overrides ?? {};
+  return {
+    id: 'user-upg-1',
+    email: 'tester@naviguide.ai',
+    fullName: 'Samarth Tester',
+    role: 'USER',
+    onboarded: true,
+    createdAt: '2026-12-01T10:00:00.000Z',
+    ...rest,
+    preferences: {
+      ...DEFAULT_PREFERENCES,
+      ...prefOverrides,
+    },
+  };
+}
+
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, String(value));
+    },
+  };
+}
+
+function renderWithProviders(initialRoute: string, ui: React.ReactNode) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <AccessibilityProvider>
+        <AuthProvider>
+          <NetworkProvider>
+            <MemoryRouter initialEntries={[initialRoute]}>{ui}</MemoryRouter>
+          </NetworkProvider>
+        </AuthProvider>
+      </AccessibilityProvider>
+    </QueryClientProvider>
+  );
+}
+
+let speakMock: ReturnType<typeof vi.fn>;
+let cancelMock: ReturnType<typeof vi.fn>;
+let vibrateMock: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  const mem = createMemoryStorage();
+  Object.defineProperty(window, 'localStorage', { configurable: true, value: mem });
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: mem });
+  localStorage.clear();
+
+  Element.prototype.scrollIntoView = vi.fn();
+
+  speakMock = vi.fn();
+  cancelMock = vi.fn();
+  vibrateMock = vi.fn(() => true);
+
+  Object.defineProperty(navigator, 'vibrate', {
+    configurable: true,
+    value: vibrateMock,
+  });
+
+  Object.defineProperty(window, 'speechSynthesis', {
+    configurable: true,
+    value: {
+      cancel: cancelMock,
+      speak: speakMock,
+      pause: vi.fn(),
+      resume: vi.fn(),
+      getVoices: vi.fn(() => []),
+    },
+  });
+  Object.defineProperty(window, 'SpeechSynthesisUtterance', {
+    configurable: true,
+    value: class MockUtterance {
+      text: string;
+      volume = 1;
+      rate = 1;
+      lang = 'en';
+      voice = null;
+      onstart: (() => void) | null = null;
+      onend: (() => void) | null = null;
+      constructor(t: string) {
+        this.text = t;
+      }
+    },
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('NAVIGUIDE AI Upgrade — Geocoding, Gemini Voice Assistant & Profile Adaptation', () => {
+  it('validates client route targets strictly and blocks invalid or unauthorized routes', () => {
+    expect(
+      validateClientRouteTarget('/facilities?category=HOSPITAL', {
+        isAuthenticated: true,
+        role: 'USER',
+      })
+    ).toEqual({ valid: true, navigateTo: '/facilities?category=HOSPITAL' });
+
+    expect(
+      validateClientRouteTarget('/dashboard', {
+        isAuthenticated: false,
+        role: null,
+      })
+    ).toEqual({
+      valid: false,
+      navigateTo: '/auth',
+      reason: 'Dashboard requires signing in first.',
+    });
+
+    expect(
+      validateClientRouteTarget('/admin', {
+        isAuthenticated: true,
+        role: 'USER',
+      }).valid
+    ).toBe(false);
+
+    expect(
+      validateClientRouteTarget('https://evil.example.com', {
+        isAuthenticated: true,
+        role: 'ADMIN',
+      }).valid
+    ).toBe(false);
+
+    expect(
+      validateClientRouteTarget('/non-existent-route', {
+        isAuthenticated: true,
+        role: 'ADMIN',
+      }).valid
+    ).toBe(false);
+  });
+
+  it('supports human-readable GPS reverse geocoding, approximate suggestions without fake substitution, and Retry on failure', async () => {
+    const wcUser = makeUser({ preferences: { modes: ['WHEELCHAIR'], voiceInstructions: false } });
+    localStorage.setItem('naviguide_auth_token', 'tok-wc');
+
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: (cb: (pos: GeolocationPosition) => void) =>
+          cb({
+            coords: {
+              latitude: 12.9141,
+              longitude: 74.856,
+              accuracy: 12,
+              altitude: null,
+              altitudeAccuracy: null,
+              heading: null,
+              speed: null,
+            },
+            timestamp: Date.now(),
+          } as GeolocationPosition),
+      },
+    });
+
+    let failGeocode = true;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        return new Response(JSON.stringify({ user: wcUser }), { status: 200 });
+      }
+      if (url.endsWith('/facilities') || url.endsWith('/reports')) {
+        return new Response(JSON.stringify({ facilities: [], reports: [] }), { status: 200 });
+      }
+      if (url.includes('/routes/reverse-geocode')) {
+        return new Response(
+          JSON.stringify({
+            label: 'MG Road, Kodialbail, Mangaluru, Karnataka',
+            name: 'MG Road',
+            address: 'Kodialbail, Mangaluru, Karnataka',
+            lat: 12.9141,
+            lng: 74.856,
+            source: 'NOMINATIM_OSM',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/routes/geocode')) {
+        if (failGeocode) {
+          return new Response(
+            JSON.stringify({
+              error: 'Location search service is temporarily unreachable.',
+              retryable: true,
+            }),
+            { status: 503 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                label: 'Mangaluru, Karnataka, India',
+                name: 'Mangaluru',
+                address: 'Karnataka, India',
+                lat: 12.87,
+                lng: 74.88,
+                type: 'city',
+                isApproximateSuggestion: true,
+              },
+            ],
+            source: 'SUGGESTION_RECOVERY',
+            providerStatus: 'OK',
+            approximateSuggestionsOnly: true,
+            message:
+              'Exact match for "Etopia Mangalore" was not verified. Select one of these related suggestions or pick on the map.',
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderWithProviders(
+      '/routes',
+      <Routes>
+        <Route path="/routes" element={<RoutePlannerPage />} />
+      </Routes>
+    );
+
+    await screen.findByText(/Plan Accessible Trip/i);
+
+    // Trigger GPS -> reverse geocodes to human-readable street address
+    fireEvent.click(screen.getByRole('button', { name: /Use current GPS location/i }));
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText(/Starting Location/i) as HTMLInputElement).value
+      ).toContain('MG Road, Kodialbail, Mangaluru');
+    });
+
+    // Search fails -> displays Retry Search button without fake coords
+    fireEvent.change(screen.getByLabelText(/^Destination$/i), {
+      target: { value: 'Etopia Mangalore' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Search destination/i }));
+    await screen.findByRole('button', { name: /Retry Search/i });
+
+    // Recover on retry -> displays approximate suggestion notice rather than auto-routing
+    failGeocode = false;
+    fireEvent.click(screen.getByRole('button', { name: /Retry Search/i }));
+    await screen.findByText(/^Mangaluru$/i);
+    expect(screen.getByText(/Karnataka, India/i)).toBeTruthy();
+    expect(screen.getByText(/Exact match for "Etopia Mangalore" was not verified/i)).toBeTruthy();
+  });
+
+  it('AI Assistant handles Blind voice input, spoken response, Stop Speaking, page navigation, and Retry on failure', async () => {
+    const blindUser = makeUser({
+      preferences: { modes: ['BLIND'], voiceInstructions: true },
+    });
+    localStorage.setItem('naviguide_auth_token', 'tok-blind');
+
+    // Mock Web Speech Recognition
+    let latestRec: { onresult: ((ev: unknown) => void) | null; onend: (() => void) | null } | null = null;
+    Object.defineProperty(window, 'SpeechRecognition', {
+      configurable: true,
+      value: class MockSpeechRec {
+        lang = 'en-US';
+        continuous = false;
+        interimResults = false;
+        maxAlternatives = 1;
+        onresult: ((ev: unknown) => void) | null = null;
+        onerror: ((ev: unknown) => void) | null = null;
+        onend: (() => void) | null = null;
+        start() {
+          latestRec = this;
+        }
+        stop() {
+          this.onend?.();
+        }
+      },
+    });
+
+    let failOnce = true;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        return new Response(JSON.stringify({ user: blindUser }), { status: 200 });
+      }
+      if (url.endsWith('/assistant/chat') && init?.method === 'POST') {
+        if (failOnce) {
+          failOnce = false;
+          return new Response(
+            JSON.stringify({
+              error: 'Gemini upstream error.',
+              code: 'GEMINI_UPSTREAM_ERROR',
+              retryable: true,
+            }),
+            { status: 502 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            reply: 'Opening nearby hospitals on your Facilities screen.',
+            intent: 'FIND_NEARBY',
+            targetRoute: '/facilities',
+            targetUrl: '/facilities?category=HOSPITAL',
+            followUpSuggestions: ['Use my GPS', 'Filter pharmacy'],
+            shouldSpeak: true,
+            model: 'gemini-2.5-flash',
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderWithProviders(
+      '/dashboard',
+      <Routes>
+        <Route
+          path="/dashboard"
+          element={
+            <AppShell title="Audio Home">
+              <div data-testid="dash-view">Dashboard</div>
+            </AppShell>
+          }
+        />
+        <Route
+          path="/facilities"
+          element={
+            <AppShell title="Nearby Facilities">
+              <div data-testid="facilities-screen">Nearby Facilities Loaded</div>
+            </AppShell>
+          }
+        />
+      </Routes>
+    );
+
+    await screen.findByTestId('dash-view');
+
+    fireEvent.click(screen.getByRole('button', { name: /Open NAVIGUIDE AI Assistant/i }));
+    await screen.findByRole('dialog', { name: /NAVIGUIDE AI Assistant/i });
+
+    // Start microphone voice recognition and trigger spoken result -> first fails, then Retry succeeds + navigates
+    fireEvent.click(screen.getByRole('button', { name: /Speak voice command/i }));
+    expect(latestRec).toBeTruthy();
+    latestRec!.onresult?.({
+      results: [[{ transcript: 'Show nearby hospitals' }]],
+    });
+
+    await screen.findByText(/Gemini upstream error/i);
+    fireEvent.click(screen.getByRole('button', { name: /^Retry$/i }));
+
+    await screen.findByTestId('facilities-screen');
+    expect(speakMock).toHaveBeenCalled();
+
+    // Clear conversation works cleanly
+    fireEvent.click(screen.getByRole('button', { name: /Clear conversation/i }));
+    expect(screen.queryByText(/Opening nearby hospitals/i)).toBeNull();
+  });
+
+  it('AI Assistant respects Deaf (no auto-speech + vibration) and Non-Speaking (no mic requirement) profiles & logged-out guard', async () => {
+    // 1. Logged-out guard when asking for protected Dashboard
+    renderWithProviders(
+      '/',
+      <Routes>
+        <Route
+          path="/"
+          element={
+            <AppShell title="Welcome">
+              <div data-testid="public-home">Public</div>
+            </AppShell>
+          }
+        />
+        <Route path="/auth" element={<div data-testid="auth-screen">Auth Screen</div>} />
+      </Routes>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Open NAVIGUIDE AI Assistant/i }));
+    const input = screen.getByLabelText(/Ask NAVIGUIDE AI Assistant/i);
+    fireEvent.change(input, { target: { value: 'Open my dashboard' } });
+    fireEvent.click(screen.getByRole('button', { name: /Send message to AI assistant/i }));
+
+    await screen.findByText(/requires signing in first/i);
+    expect(screen.getByRole('button', { name: /Go to Sign In/i })).toBeTruthy();
+
+    cleanup();
+
+    // 2. Non-Speaking mode: microphone button is NOT rendered/required; quick starter chips work
+    const nsUser = makeUser({ preferences: { modes: ['NON_SPEAKING'], voiceInstructions: true } });
+    localStorage.setItem('naviguide_auth_token', 'tok-ns');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (inputUrl) => {
+      const u = String(inputUrl);
+      if (u.endsWith('/auth/me')) {
+        return new Response(JSON.stringify({ user: nsUser }), { status: 200 });
+      }
+      if (u.endsWith('/assistant/chat')) {
+        return new Response(
+          JSON.stringify({
+            reply: 'Use the Settings page under Accessibility Preferences.',
+            intent: 'EXPLAIN_PAGE',
+            targetRoute: null,
+            targetUrl: null,
+            followUpSuggestions: ['Go to Settings'],
+            shouldSpeak: false,
+            model: 'gemini-2.5-flash',
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderWithProviders(
+      '/dashboard',
+      <Routes>
+        <Route
+          path="/dashboard"
+          element={
+            <AppShell title="Comm Board">
+              <div>Comm Board</div>
+            </AppShell>
+          }
+        />
+      </Routes>
+    );
+
+    await screen.findByRole('button', { name: /Open NAVIGUIDE AI Assistant/i });
+    fireEvent.click(screen.getByRole('button', { name: /Open NAVIGUIDE AI Assistant/i }));
+    expect(screen.queryByRole('button', { name: /Speak voice command/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Explain what this page does/i }));
+    await screen.findAllByText(/Use the Settings page/i);
+
+    cleanup();
+
+    // 3. Deaf mode: triggers vibration, does NOT auto-speak
+    speakMock.mockClear();
+    vibrateMock.mockClear();
+    const deafUser = makeUser({ preferences: { modes: ['DEAF'], voiceInstructions: false } });
+    localStorage.setItem('naviguide_auth_token', 'tok-deaf');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (inputUrl) => {
+      const u = String(inputUrl);
+      if (u.endsWith('/auth/me')) {
+        return new Response(JSON.stringify({ user: deafUser }), { status: 200 });
+      }
+      if (u.endsWith('/assistant/chat')) {
+        return new Response(
+          JSON.stringify({
+            reply: 'Visual alerts and captions are active for your Deaf profile.',
+            intent: 'ACCESSIBILITY_HELP',
+            targetRoute: null,
+            targetUrl: null,
+            followUpSuggestions: [],
+            shouldSpeak: false,
+            model: 'gemini-2.5-flash',
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderWithProviders(
+      '/dashboard',
+      <Routes>
+        <Route
+          path="/dashboard"
+          element={
+            <AppShell title="Visual Hub">
+              <div>Visual Hub</div>
+            </AppShell>
+          }
+        />
+      </Routes>
+    );
+
+    await screen.findByRole('button', { name: /Open NAVIGUIDE AI Assistant/i });
+    fireEvent.click(screen.getByRole('button', { name: /Open NAVIGUIDE AI Assistant/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Explain what this page does/i }));
+    await screen.findAllByText(/Visual alerts and captions are active/i);
+    expect(speakMock).not.toHaveBeenCalled();
+    expect(vibrateMock).toHaveBeenCalled();
+  });
+
+  it('Live Navigation displays remaining distance & ETA and Facilities shows honest accessibility status', async () => {
+    localStorage.setItem(
+      'naviguide_active_route',
+      JSON.stringify({
+        route: {
+          id: 'r-eta-1',
+          profile: 'SAFEST',
+          title: 'Lowest-Risk Pedestrian Route (Access Unverified)',
+          distanceMeters: 600,
+          durationSeconds: 480,
+          accessibilityScore: 84,
+          accessibilityVerification: 'UNKNOWN',
+          accessibilityWarning:
+            'Normal pedestrian route — step-free wheelchair ramps, stairs, and surface tags are UNKNOWN.',
+          coordinates: [
+            [12.91, 74.85],
+            [12.915, 74.855],
+          ],
+          steps: [
+            {
+              instruction: 'Walk north along MG Road',
+              distanceMeters: 250,
+              durationSeconds: 200,
+              latitude: 12.912,
+              longitude: 74.852,
+              maneuverType: 'depart',
+            },
+            {
+              instruction: 'Arrive at destination',
+              distanceMeters: 350,
+              durationSeconds: 280,
+              latitude: 12.915,
+              longitude: 74.855,
+              maneuverType: 'arrive',
+            },
+          ],
+          knownBarriers: [],
+          availableFacilities: [],
+          factors: {
+            stairsCount: null,
+            stairsSource: 'UNKNOWN',
+            rampsAvailable: null,
+            rampsSource: 'UNKNOWN',
+            surfaceCondition: 'UNKNOWN',
+            surfaceSource: 'UNKNOWN',
+            maxSlopePercent: null,
+            slopeSource: 'UNKNOWN',
+            reportedObstaclesCount: 0,
+            obstaclesSource: 'VERIFIED_REPORT',
+            accessibleCrossingsCount: null,
+            crossingsSource: 'UNKNOWN',
+          },
+          explanation: 'Standard path',
+          dataSource: 'OSM_OSRM',
+          isFallbackEstimate: false,
+        },
+        origin: { lat: 12.91, lng: 74.85, label: 'Start Point' },
+        destination: { lat: 12.915, lng: 74.855, label: 'Town Hall' },
+        mode: 'WHEELCHAIR',
+      })
+    );
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (inputUrl) => {
+      const url = String(inputUrl);
+      if (url.includes('/facilities/osm-nearby')) {
+        return new Response(
+          JSON.stringify({
+            available: true,
+            osmFacilities: [
+              {
+                id: 'osm-h1',
+                name: 'District Wenlock Hospital',
+                category: 'HOSPITAL',
+                address: 'Hampankatta, Mangaluru',
+                latitude: 12.869,
+                longitude: 74.843,
+                details: 'Accessibility unknown: wheelchair tags not mapped in OSM.',
+                accessibilityStatus: 'UNKNOWN',
+                verificationStatus: 'PENDING',
+                source: 'OSM',
+                reviews: [],
+                submittedById: null,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/routes/geocode')) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                label: 'Mangaluru, Karnataka',
+                lat: 12.87,
+                lng: 74.84,
+                type: 'city',
+              },
+            ],
+            source: 'NOMINATIM_OSM',
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ facilities: [] }), { status: 200 });
+    });
+
+    renderWithProviders(
+      '/navigate',
+      <Routes>
+        <Route path="/navigate" element={<LiveNavigationPage />} />
+        <Route path="/facilities" element={<FacilitiesPage />} />
+      </Routes>
+    );
+
+    await screen.findAllByText(/Walk north along MG Road/i);
+    expect(screen.getByText(/600 m/i)).toBeTruthy();
+    expect(screen.getByText(/ETA/i)).toBeTruthy();
+    expect(screen.getByText(/UNKNOWN in OpenStreetMap|tags are UNKNOWN/i)).toBeTruthy();
+
+    // Advance step -> remaining distance updates cleanly from 600 m to 350 m
+    fireEvent.click(screen.getByRole('button', { name: /Next Step/i }));
+    await screen.findAllByText(/350 m/);
+  });
+});

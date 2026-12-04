@@ -17,8 +17,14 @@ export type FacilityCategory =
   | 'RAMP'
   | 'ELEVATOR'
   | 'ACCESSIBLE_RESTROOM'
+  | 'PUBLIC_TOILET'
   | 'HOSPITAL'
   | 'PHARMACY'
+  | 'BUS_STOP'
+  | 'RAILWAY_STATION'
+  | 'COLLEGE'
+  | 'RESTAURANT'
+  | 'EMERGENCY_SERVICE'
   | 'ACCESSIBLE_PARKING'
   | 'TRANSIT_STATION'
   | 'PEDESTRIAN_CROSSING';
@@ -175,6 +181,8 @@ export interface AccessibilityFacility {
   latitude: number;
   longitude: number;
   details: string;
+  accessibilityStatus?: 'VERIFIED' | 'ESTIMATED' | 'UNKNOWN';
+  accessibilitySummary?: string;
   verificationStatus: VerificationStatus;
   source: 'VERIFIED' | 'COMMUNITY' | 'OSM';
   reviews: Array<{
@@ -309,6 +317,28 @@ export interface ScoredRouteOption {
   }>;
   factors: RouteFactorBreakdown;
   explanation: string;
+  accessibilityVerification?: 'VERIFIED' | 'ESTIMATED' | 'UNKNOWN';
+  accessibilityWarning?: string;
   dataSource: 'OSM_OSRM' | 'FALLBACK_ESTIMATE';
   isFallbackEstimate: boolean;
+}
+
+export interface GeocodeResult {
+  label: string;
+  name?: string;
+  address?: string;
+  lat: number;
+  lng: number;
+  type: string;
+  source?: 'NOMINATIM_OSM' | 'PHOTON_OSM' | 'LOCAL_DIRECTORY';
+  isApproximateSuggestion?: boolean;
+}
+
+export interface ReverseGeocodeResult {
+  label: string;
+  name: string;
+  address: string;
+  lat: number;
+  lng: number;
+  source: 'NOMINATIM_OSM' | 'COORDINATE_FALLBACK';
 }

@@ -36,6 +36,7 @@ import {
 } from '../../contexts/AccessibilityContext';
 import { useNetwork } from '../../contexts/NetworkContext';
 import { speakText } from '../../lib/speech';
+import { AiAssistantWidget } from '../assistant/AiAssistantWidget';
 import { NaviGuideLogo } from '../brand/NaviGuideLogo';
 import { Badge, Button } from '../ui/Primitives';
 
@@ -649,6 +650,9 @@ export function AppShell({
           </div>
         </div>
       )}
+
+      {/* Floating Gemini-Powered AI Assistant */}
+      <AiAssistantWidget />
 
       {/* Mobile Bottom Navigation */}
       <nav

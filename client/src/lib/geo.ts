@@ -63,6 +63,35 @@ export function requestBrowserLocation(): Promise<GeolocationStatus> {
   });
 }
 
+export async function getPermissionIfGrantedLocation(): Promise<GeolocationStatus | null> {
+  if (typeof navigator === 'undefined' || !navigator.permissions?.query) {
+    return null;
+  }
+  try {
+    const perm = await navigator.permissions.query({ name: 'geolocation' });
+    if (perm.state === 'granted') {
+      return requestBrowserLocation();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getGeolocationPermissionState(): Promise<
+  'granted' | 'denied' | 'prompt' | 'unknown'
+> {
+  if (typeof navigator === 'undefined' || !navigator.permissions?.query) {
+    return 'unknown';
+  }
+  try {
+    const perm = await navigator.permissions.query({ name: 'geolocation' });
+    return perm.state;
+  } catch {
+    return 'unknown';
+  }
+}
+
 export function formatDistance(meters: number): string {
   if (meters < 1000) return `${Math.round(meters)} m`;
   return `${(meters / 1000).toFixed(2)} km`;
@@ -90,4 +119,42 @@ export function haversineDistanceMeters(
     Math.sin(dLat / 2) ** 2 +
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function distancePointToPolylineMeters(
+  lat: number,
+  lng: number,
+  polyline: Array<[number, number]>
+): number {
+  if (polyline.length === 0) return Infinity;
+  if (polyline.length === 1) {
+    return haversineDistanceMeters(lat, lng, polyline[0][0], polyline[0][1]);
+  }
+  let minDistance = Infinity;
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+  const metersPerDegLat = 111132.92;
+  const metersPerDegLng = 111412.84 * cosLat;
+  const px = lng * metersPerDegLng;
+  const py = lat * metersPerDegLat;
+
+  for (let i = 0; i < polyline.length - 1; i++) {
+    const [latA, lngA] = polyline[i];
+    const [latB, lngB] = polyline[i + 1];
+    const ax = lngA * metersPerDegLng;
+    const ay = latA * metersPerDegLat;
+    const bx = lngB * metersPerDegLng;
+    const by = latB * metersPerDegLat;
+    const abx = bx - ax;
+    const aby = by - ay;
+    const lenSq = abx * abx + aby * aby;
+    let t = 0;
+    if (lenSq > 0) {
+      t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq));
+    }
+    const projX = ax + t * abx;
+    const projY = ay + t * aby;
+    const dist = Math.hypot(px - projX, py - projY);
+    if (dist < minDistance) minDistance = dist;
+  }
+  return minDistance;
 }

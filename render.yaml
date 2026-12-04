@@ -28,8 +28,14 @@ services:
         value: https://router.project-osrm.org
       - key: NOMINATIM_BASE_URL
         value: https://nominatim.openstreetmap.org
+      - key: PHOTON_BASE_URL
+        value: https://photon.komoot.io
       - key: OVERPASS_BASE_URL
         value: https://overpass-api.de/api/interpreter
+      - key: GEMINI_API_KEY
+        sync: false # Set your Google Gemini API key securely in Render dashboard
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
 
 databases:
   - name: naviguide-db

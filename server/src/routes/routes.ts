@@ -2,11 +2,19 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/client.js';
 import { AuthenticatedRequest, optionalAuth } from '../middleware/auth.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
+import { reverseGeocodeCoords, searchPlaces } from '../services/geocoding.js';
 import { planAccessibleRoutes } from '../services/routePlanner.js';
-import { env } from '../config/env.js';
 import { distancePointToPolylineMeters } from '../utils/geo.js';
 
 const router = Router();
+
+const geocodeLimiter = createRateLimiter({
+  name: 'geocode',
+  windowMs: 60_000,
+  maxRequests: 60,
+  message: 'Too many location search requests. Please pause briefly and tap Retry.',
+});
 
 const planSchema = z.object({
   origin: z.object({
@@ -161,67 +169,80 @@ router.post('/reroute', optionalAuth, async (req: AuthenticatedRequest, res, nex
   }
 });
 
-router.get('/geocode', async (req, res, next) => {
+router.get('/geocode', geocodeLimiter, async (req, res, next) => {
   try {
     const q = String(req.query.q ?? '').trim();
     if (q.length < 2) {
-      res.json({ results: [], source: 'NONE' });
+      res.json({
+        results: [],
+        source: 'NONE',
+        providerStatus: 'OK',
+        approximateSuggestionsOnly: false,
+      });
       return;
     }
 
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4500);
-      const url = `${env.nominatimBaseUrl}/search?format=json&limit=6&q=${encodeURIComponent(q)}`;
-      const resp = await fetch(url, {
-        headers: { 'User-Agent': 'NaviGuideAI/1.0 (Accessibility Navigation App)' },
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      if (resp.ok) {
-        const items = (await resp.json()) as Array<{
-          display_name: string;
-          lat: string;
-          lon: string;
-          type?: string;
-        }>;
-        res.json({
-          results: items.map((item) => ({
-            label: item.display_name,
-            lat: Number(item.lat),
-            lng: Number(item.lon),
-            type: item.type ?? 'place',
-          })),
-          source: 'NOMINATIM_OSM',
-        });
-        return;
-      }
-    } catch {
-      // Fallback: match against known facilities in DB
-    }
+    const rawLat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
+    const rawLng = req.query.lng !== undefined ? Number(req.query.lng) : undefined;
+    const rawLimit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
 
     const db = getDb();
     const facilities = await db.listFacilities();
-    const lower = q.toLowerCase();
-    const localMatches = facilities
-      .filter(
-        (f) =>
-          f.name.toLowerCase().includes(lower) ||
-          f.address.toLowerCase().includes(lower) ||
-          f.category.toLowerCase().includes(lower)
-      )
-      .slice(0, 6)
-      .map((f) => ({
-        label: `${f.name} — ${f.address}`,
-        lat: f.latitude,
-        lng: f.longitude,
-        type: f.category,
-      }));
 
-    res.json({
-      results: localMatches,
-      source: 'LOCAL_FALLBACK',
+    const searchRes = await searchPlaces({
+      query: q,
+      biasLat:
+        rawLat !== undefined && Number.isFinite(rawLat) && rawLat >= -90 && rawLat <= 90
+          ? rawLat
+          : undefined,
+      biasLng:
+        rawLng !== undefined && Number.isFinite(rawLng) && rawLng >= -180 && rawLng <= 180
+          ? rawLng
+          : undefined,
+      limit:
+        rawLimit !== undefined && Number.isFinite(rawLimit)
+          ? Math.max(1, Math.min(10, Math.round(rawLimit)))
+          : 8,
+      facilities,
     });
+
+    if (searchRes.providerStatus === 'RATE_LIMITED' && searchRes.results.length === 0) {
+      res.status(429).json({
+        error:
+          searchRes.message ??
+          'Location search is temporarily rate-limited. Please wait and retry.',
+        retryable: true,
+        ...searchRes,
+      });
+      return;
+    }
+
+    if (searchRes.providerStatus === 'UNAVAILABLE' && searchRes.results.length === 0) {
+      res.status(503).json({
+        error:
+          searchRes.message ??
+          'Location search service is temporarily unreachable. Please retry or select on the map.',
+        retryable: true,
+        ...searchRes,
+      });
+      return;
+    }
+
+    res.json(searchRes);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/reverse-geocode', geocodeLimiter, async (req, res, next) => {
+  try {
+    const querySchema = z.object({
+      lat: z.coerce.number().min(-90).max(90),
+      lng: z.coerce.number().min(-180).max(180),
+    });
+    const { lat, lng } = querySchema.parse(req.query);
+    const result = await reverseGeocodeCoords({ lat, lng });
+    res.json(result);
   } catch (err) {
     next(err);
   }

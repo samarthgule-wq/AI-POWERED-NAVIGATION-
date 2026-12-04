@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   CheckCircle2,
@@ -16,6 +16,7 @@ import {
 import type { AccessibilityMode } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { useAccessibility } from '../contexts/AccessibilityContext';
+import { AiAssistantWidget } from '../components/assistant/AiAssistantWidget';
 import { NaviGuideLogo } from '../components/brand/NaviGuideLogo';
 import { Badge, Button, Card, FieldLabel, Input } from '../components/ui/Primitives';
 
@@ -61,8 +62,16 @@ const REGISTRATION_PROFILES: Array<{
   },
 ];
 
-export function AuthPage() {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }) {
+  const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const requestedRegister =
+    defaultMode === 'register' ||
+    searchParams.get('tab') === 'register' ||
+    location.pathname === '/register';
+  const [mode, setMode] = useState<'login' | 'register'>(
+    requestedRegister ? 'register' : 'login'
+  );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -75,7 +84,14 @@ export function AuthPage() {
   const { login, register } = useAuth();
   const { announce } = useAccessibility();
   const navigate = useNavigate();
-  const location = useLocation();
+
+  useEffect(() => {
+    if (searchParams.get('tab') === 'register' || location.pathname === '/register') {
+      setMode('register');
+    } else if (location.pathname === '/login') {
+      setMode('login');
+    }
+  }, [searchParams, location.pathname]);
   const rawFrom = (location.state as { from?: string } | null)?.from;
   const from =
     rawFrom && !['/auth', '/login', '/register', '/onboarding'].includes(rawFrom)
@@ -441,6 +457,7 @@ export function AuthPage() {
           </p>
         </div>
       </main>
+      <AiAssistantWidget />
     </div>
   );
 }

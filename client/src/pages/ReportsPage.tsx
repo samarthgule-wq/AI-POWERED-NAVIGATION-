@@ -27,7 +27,7 @@ import {
 } from '../contexts/AccessibilityContext';
 import { useNetwork } from '../contexts/NetworkContext';
 import { api } from '../lib/api';
-import { requestBrowserLocation } from '../lib/geo';
+import { getPermissionIfGrantedLocation, requestBrowserLocation } from '../lib/geo';
 import { offlineDb } from '../lib/offlineDb';
 
 const REPORT_CATEGORIES: Array<{ value: ReportCategory; label: string }> = [
@@ -69,7 +69,12 @@ export function ReportsPage() {
   });
 
   useEffect(() => {
-    void detectGps();
+    void getPermissionIfGrantedLocation().then((res) => {
+      if (res && res.state === 'GRANTED') {
+        setLat(res.coords.lat.toFixed(5));
+        setLng(res.coords.lng.toFixed(5));
+      }
+    });
   }, []);
 
   async function detectGps() {

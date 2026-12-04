@@ -3,6 +3,7 @@ import type {
   AccessibilityMode,
   AccessibilityReport,
   AdminDashboardStats,
+  AssistantChatResponse,
   EmergencyEvent,
   FacilityCategory,
   GeocodeResult,
@@ -10,6 +11,7 @@ import type {
   ObstacleDetectionRecord,
   PublicUser,
   ReportCategory,
+  ReverseGeocodeResult,
   SavedDestination,
   SavedPhrase,
   ScoredRouteOption,
@@ -22,10 +24,35 @@ import type {
 
 function resolveApiBase(): string {
   const raw = import.meta.env.VITE_API_URL?.trim();
-  if (!raw) return '/api';
-  const clean = raw.replace(/\/+$/, '');
-  if (clean.endsWith('/api')) return clean;
-  return `${clean}/api`;
+  if (raw && raw !== '/api') {
+    const clean = raw.replace(/\/+$/, '');
+    if (clean.endsWith('/api')) return clean;
+    return `${clean}/api`;
+  }
+  if (
+    typeof window !== 'undefined' &&
+    window.location.hostname === 'ai-powered-navigation.vercel.app'
+  ) {
+    return 'https://naviguide-api-skf9.onrender.com/api';
+  }
+  return '/api';
+}
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  retryable: boolean;
+
+  constructor(
+    message: string,
+    status: number,
+    options?: { code?: string; retryable?: boolean }
+  ) {
+    super(message);
+    this.status = status;
+    this.code = options?.code;
+    this.retryable = Boolean(options?.retryable);
+  }
 }
 
 const API_BASE = resolveApiBase();
@@ -83,7 +110,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       typeof data.error === 'string' && data.error
         ? data.error
         : `Request failed (${res.status})`;
-    throw new Error(errorMsg);
+    const code = typeof data.code === 'string' ? data.code : undefined;
+    const retryable =
+      typeof data.retryable === 'boolean'
+        ? data.retryable
+        : res.status === 429 || res.status >= 502;
+    throw new ApiError(errorMsg, res.status, { code, retryable });
   }
   return data as T;
 }
@@ -199,9 +231,25 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
-    geocode: (query: string) =>
-      request<{ results: GeocodeResult[]; source: string }>(
-        `/routes/geocode?q=${encodeURIComponent(query)}`
+    geocode: (
+      query: string,
+      opts?: { lat?: number; lng?: number; limit?: number }
+    ) => {
+      const parts = [`q=${encodeURIComponent(query)}`];
+      if (opts?.lat !== undefined) parts.push(`lat=${encodeURIComponent(String(opts.lat))}`);
+      if (opts?.lng !== undefined) parts.push(`lng=${encodeURIComponent(String(opts.lng))}`);
+      if (opts?.limit !== undefined) parts.push(`limit=${encodeURIComponent(String(opts.limit))}`);
+      return request<{
+        results: GeocodeResult[];
+        source: string;
+        providerStatus?: 'OK' | 'DEGRADED' | 'RATE_LIMITED' | 'UNAVAILABLE';
+        approximateSuggestionsOnly?: boolean;
+        message?: string;
+      }>(`/routes/geocode?${parts.join('&')}`);
+    },
+    reverseGeocode: (lat: number, lng: number) =>
+      request<ReverseGeocodeResult>(
+        `/routes/reverse-geocode?lat=${encodeURIComponent(String(lat))}&lng=${encodeURIComponent(String(lng))}`
       ),
   },
 
@@ -237,14 +285,20 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
-    osmNearby: (lat: number, lng: number, radius = 1200) =>
-      request<{ osmFacilities: AccessibilityFacility[]; available: boolean }>(
-        '/facilities/osm-nearby',
-        {
-          method: 'POST',
-          body: JSON.stringify({ lat, lng, radius }),
-        }
-      ),
+    osmNearby: (
+      lat: number,
+      lng: number,
+      radius = 2000,
+      category?: FacilityCategory
+    ) =>
+      request<{
+        osmFacilities: AccessibilityFacility[];
+        available: boolean;
+        message?: string;
+      }>('/facilities/osm-nearby', {
+        method: 'POST',
+        body: JSON.stringify({ lat, lng, radius, ...(category ? { category } : {}) }),
+      }),
   },
 
   reports: {
@@ -436,6 +490,29 @@ export const api = {
       rating: number;
     }) =>
       request<{ feedback: UserFeedback }>('/feedback', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+  },
+
+  assistant: {
+    status: () =>
+      request<{
+        configured: boolean;
+        model: string;
+        allowedRoutes: Array<{ route: string; title: string }>;
+      }>('/assistant/status'),
+    chat: (payload: {
+      message: string;
+      currentPath: string;
+      history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+      clientCapabilities?: {
+        speechRecognitionSupported?: boolean;
+        speechSynthesisSupported?: boolean;
+        geolocationPermission?: 'granted' | 'denied' | 'prompt' | 'unknown';
+      };
+    }) =>
+      request<AssistantChatResponse>('/assistant/chat', {
         method: 'POST',
         body: JSON.stringify(payload),
       }),

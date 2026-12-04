@@ -346,18 +346,27 @@ export async function planAccessibleRoutes(params: {
   }
 
   const byScore = [...scoredPool].sort((a, b) => b.accessibilityScore - a.accessibilityScore);
-  const safest = { ...byScore[0], profile: 'SAFEST' as const, title: 'Safest Accessible Route' };
+  const safest = {
+    ...byScore[0],
+    profile: 'SAFEST' as const,
+    title:
+      byScore[0].accessibilityVerification === 'VERIFIED'
+        ? 'Safest Verified Accessible Route'
+        : mode === 'WHEELCHAIR' || preferences?.avoidStairs
+          ? 'Lowest-Risk Pedestrian Route (Access Unverified)'
+          : 'Safest Recommended Route',
+  };
 
   const remaining = scoredPool.filter((r) => r.id !== safest.id);
   remaining.sort((a, b) => a.durationSeconds - b.durationSeconds);
   const fastest = {
     ...remaining[0],
     profile: 'FASTEST' as const,
-    title: 'Fastest Respecting Restrictions',
+    title: 'Fastest Pedestrian Route',
   };
 
   const last = remaining[1] ?? scoredPool[scoredPool.length - 1];
-  const balanced = { ...last, profile: 'BALANCED' as const, title: 'Balanced Route' };
+  const balanced = { ...last, profile: 'BALANCED' as const, title: 'Balanced Pedestrian Route' };
 
   return [safest, fastest, balanced];
 }

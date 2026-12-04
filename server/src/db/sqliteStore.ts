@@ -1263,7 +1263,7 @@ export class SqliteStore {
   listDetections(userId?: string | null): ObstacleDetectionRecord[] {
     const sql = userId
       ? 'SELECT * FROM obstacle_detections WHERE user_id = ? ORDER BY created_at DESC LIMIT 50'
-      : 'SELECT * FROM obstacle_detections ORDER BY created_at DESC LIMIT 50';
+      : 'SELECT * FROM obstacle_detections WHERE user_id IS NULL ORDER BY created_at DESC LIMIT 50';
     const rows = (userId ? this.db.prepare(sql).all(userId) : this.db.prepare(sql).all()) as Array<
       Record<string, unknown>
     >;
