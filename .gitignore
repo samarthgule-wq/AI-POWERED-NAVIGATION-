@@ -37,3 +37,10 @@ coverage/
 .DS_Store
 Thumbs.db
 *.log
+
+# Python Vision virtualenv, caches & cached binary weights
+python-vision/.venv/
+python-vision/__pycache__/
+python-vision/models/
+python-vision/.mpl_cache/
+*.pyc

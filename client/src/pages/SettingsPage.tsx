@@ -23,7 +23,12 @@ import {
   User,
   Volume2,
 } from 'lucide-react';
-import type { AccessibilityMode, UserFeedback, UserPreferences } from '../types';
+import type {
+  AccessibilityMode,
+  AssistantPreferences,
+  UserFeedback,
+  UserPreferences,
+} from '../types';
 import { AppShell } from '../components/layout/AppShell';
 import {
   Badge,
@@ -49,7 +54,7 @@ import {
 import { api } from '../lib/api';
 import { offlineDb } from '../lib/offlineDb';
 import { requestBrowserLocation } from '../lib/geo';
-import { speakText } from '../lib/speech';
+import { getAvailableVoices, speakText } from '../lib/speech';
 
 const MODES: Array<{ id: AccessibilityMode; label: string; impact: string }> = [
   {
@@ -128,6 +133,8 @@ export function SettingsPage() {
     microphone: PermState;
     geolocation: PermState;
   }>({ camera: 'unknown', microphone: 'unknown', geolocation: 'unknown' });
+  const [availableVoices, setAvailableVoices] = useState<string[]>([]);
+  const [voiceTestStatus, setVoiceTestStatus] = useState<string | null>(null);
   const [permFeedback, setPermFeedback] = useState<string | null>(null);
   const [privacyMsg, setPrivacyMsg] = useState<string | null>(null);
 
@@ -203,6 +210,14 @@ export function SettingsPage() {
 
   useEffect(() => {
     void refreshPermissions();
+    const loadVoices = () => {
+      const names = Array.from(new Set(getAvailableVoices().map((v) => v.name).filter(Boolean)));
+      setAvailableVoices(names);
+    };
+    loadVoices();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+    }
   }, []);
 
   async function requestDevicePermission(kind: 'camera' | 'microphone' | 'geolocation') {
@@ -417,6 +432,46 @@ export function SettingsPage() {
   const vibrationOn = form.alertSettings?.vibrationAlerts ?? true;
   const storeTranscripts = form.communicationPreferences?.storeTranscripts ?? false;
   const textSize = form.textSize ?? (form.largeText ? 'large' : 'normal');
+  const assistantPrefs: AssistantPreferences = {
+    naviEnabled: true,
+    wakeWordEnabled: true,
+    wakePhrase: 'Hey NAVI',
+    voiceLanguage: 'en-US',
+    speechSpeed: speechRate,
+    voiceName: '',
+    cameraAssistanceEnabled: true,
+    allowGeminiVision: false,
+    gestureCommunicationEnabled: true,
+    hapticAlerts: vibrationOn,
+    privacyConsentAccepted: false,
+    ...form.assistantPreferences,
+  };
+
+  function updateAssistantPref<K extends keyof typeof assistantPrefs>(
+    key: K,
+    value: (typeof assistantPrefs)[K]
+  ) {
+    setField('assistantPreferences', {
+      ...assistantPrefs,
+      [key]: value,
+    });
+  }
+
+  function handleTestNaviVoice() {
+    setVoiceTestStatus(null);
+    const spoken = speakText('Hello! I am NAVI, your accessible navigation assistant.', {
+      volume: form.alertVolume,
+      lang: assistantPrefs.voiceLanguage,
+      rate: assistantPrefs.speechSpeed,
+      voiceName: assistantPrefs.voiceName,
+      interrupt: true,
+    });
+    setVoiceTestStatus(
+      spoken
+        ? 'Playing sample NAVI voice using selected speed, language, and voice.'
+        : 'Speech synthesis is unavailable in this browser.'
+    );
+  }
 
   return (
     <AppShell
@@ -807,6 +862,163 @@ export function SettingsPage() {
                   className="w-full h-11 accent-[#3867FF]"
                 />
               </div>
+            </div>
+          </Card>
+
+          {/* 3B. NAVI Voice Assistant & AI Privacy Settings */}
+          <Card variant="elevated" data-navi-section="settings-navi" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
+              <div className="flex items-center gap-2.5">
+                <div className="h-9 w-9 rounded-xl bg-[#3867FF]/12 text-[#3867FF] flex items-center justify-center">
+                  <Mic className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold tracking-tight">NAVI Voice Assistant &amp; Camera AI</h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Configure &ldquo;Hey NAVI&rdquo; wake-word listening, voice output, and consented Gemini Vision
+                  </p>
+                </div>
+              </div>
+              <Badge tone={perms.microphone === 'granted' ? 'teal' : perms.microphone === 'denied' ? 'red' : 'orange'}>
+                Mic: {perms.microphone}
+              </Badge>
+            </div>
+
+            <div className="divide-y divide-[var(--border-subtle)]">
+              <ToggleSwitch
+                id="set-navi-enabled"
+                checked={assistantPrefs.naviEnabled}
+                onChange={(v) => updateAssistantPref('naviEnabled', v)}
+                label="NAVI Voice Assistant (ON / OFF)"
+                description="Enables NAVI hands-free voice guide. If turned OFF, it remains OFF across sessions until re-enabled."
+              />
+              <ToggleSwitch
+                id="set-navi-wake"
+                checked={assistantPrefs.wakeWordEnabled}
+                onChange={(v) => updateAssistantPref('wakeWordEnabled', v)}
+                label="Wake Phrase Detection (&ldquo;Hey NAVI&rdquo;)"
+                description="Listens locally in browser foreground when signed in and microphone permission is granted."
+              />
+              <ToggleSwitch
+                id="set-camera-assist"
+                checked={assistantPrefs.cameraAssistanceEnabled}
+                onChange={(v) => updateAssistantPref('cameraAssistanceEnabled', v)}
+                label="Blind Mode Camera Obstacle Assistance"
+                description="Runs local TensorFlow.js obstacle detection on your camera preview."
+              />
+              <ToggleSwitch
+                id="set-gemini-vision-consent"
+                checked={assistantPrefs.allowGeminiVision}
+                onChange={(v) => updateAssistantPref('allowGeminiVision', v)}
+                label="Allow Gemini Vision Scene Descriptions (Consented)"
+                description="When enabled, downscaled camera snapshots may be analyzed by Gemini Vision when requested. Frames are never stored."
+              />
+              <ToggleSwitch
+                id="set-gesture-comm"
+                checked={assistantPrefs.gestureCommunicationEnabled}
+                onChange={(v) => updateAssistantPref('gestureCommunicationEnabled', v)}
+                label="Non-Speaking Camera Communication Assistant"
+                description="Enables on-device MediaPipe hand gesture recognition and observation-only scene helper."
+              />
+              <ToggleSwitch
+                id="set-haptic-alerts"
+                checked={assistantPrefs.hapticAlerts}
+                onChange={(v) => updateAssistantPref('hapticAlerts', v)}
+                label="Haptic / Vibration Alerts"
+                description="Tactile feedback patterns for wake acknowledgement and high-priority obstacles."
+              />
+            </div>
+
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
+              <div>
+                <FieldLabel htmlFor="set-wake-phrase">Wake Phrase</FieldLabel>
+                <Input
+                  id="set-wake-phrase"
+                  value={assistantPrefs.wakePhrase}
+                  readOnly
+                  aria-readonly="true"
+                />
+              </div>
+              <div>
+                <FieldLabel htmlFor="set-navi-voice-lang">Voice Language</FieldLabel>
+                <Select
+                  id="set-navi-voice-lang"
+                  value={assistantPrefs.voiceLanguage}
+                  onChange={(e) => updateAssistantPref('voiceLanguage', e.target.value)}
+                >
+                  <option value="en-US">English (US)</option>
+                  <option value="en-GB">English (UK)</option>
+                  <option value="en-IN">English (India)</option>
+                  <option value="es-ES">Español</option>
+                  <option value="fr-FR">Français</option>
+                  <option value="hi-IN">हिन्दी</option>
+                </Select>
+              </div>
+              <div>
+                <FieldLabel htmlFor="set-navi-speech-speed" hint={`${assistantPrefs.speechSpeed.toFixed(2)}x`}>
+                  NAVI Speech Speed
+                </FieldLabel>
+                <input
+                  id="set-navi-speech-speed"
+                  type="range"
+                  min={0.6}
+                  max={1.6}
+                  step={0.05}
+                  value={assistantPrefs.speechSpeed}
+                  onChange={(e) => updateAssistantPref('speechSpeed', Number(e.target.value))}
+                  className="w-full h-11 accent-[#3867FF]"
+                />
+              </div>
+              <div>
+                <FieldLabel htmlFor="set-navi-voice-name">Voice Selection</FieldLabel>
+                <Select
+                  id="set-navi-voice-name"
+                  value={assistantPrefs.voiceName}
+                  onChange={(e) => updateAssistantPref('voiceName', e.target.value)}
+                >
+                  <option value="">Browser Default Voice</option>
+                  {availableVoices.map((vName) => (
+                    <option key={vName} value={vName}>
+                      {vName}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" size="sm" variant="outline" onClick={handleTestNaviVoice}>
+                  <Volume2 className="h-4 w-4 text-[#3867FF]" aria-hidden="true" />
+                  Test Voice
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void requestDevicePermission('microphone')}
+                >
+                  <Mic className="h-4 w-4 text-[#12BFA5]" aria-hidden="true" />
+                  Check / Request Mic
+                </Button>
+              </div>
+              {voiceTestStatus && (
+                <p role="status" className="text-xs font-medium text-[#12BFA5]">
+                  {voiceTestStatus}
+                </p>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 p-3 text-xs text-[var(--text-secondary)] space-y-1">
+              <p className="font-bold text-[var(--text-primary)]">
+                Microphone &amp; Browser Wake-Word Privacy Notice
+              </p>
+              <p>
+                &bull; Microphone audio is processed locally by your browser&rsquo;s Speech Recognition only when &ldquo;Hey NAVI&rdquo; or Mic button is active — NAVIGUIDE AI never secretly records, saves, or uploads raw audio.
+              </p>
+              <p>
+                &bull; Web browsers cannot continuously listen when the tab is closed, suspended, or the device screen is locked.
+              </p>
             </div>
           </Card>
 

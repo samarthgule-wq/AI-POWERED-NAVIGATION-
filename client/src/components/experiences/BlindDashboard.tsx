@@ -263,7 +263,7 @@ export function BlindDashboard() {
             speakPriority('Opening Accessible Route Planner and Navigation.', true);
             navigate('/routes');
           }}
-          className="min-h-[140px] rounded-3xl bg-gradient-to-br from-[#3867FF] to-[#5B4CEB] text-white p-6 text-left shadow-lg hover:brightness-110 transition-all focus:ring-4 focus:ring-[#25C9E8] cursor-pointer flex flex-col justify-between"
+          className="min-h-[140px] rounded-2xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white p-6 text-left border border-blue-700 shadow-sm transition-colors focus:ring-4 focus:ring-blue-400 cursor-pointer flex flex-col justify-between"
         >
           <div className="flex items-center justify-between w-full">
             <Navigation className="h-9 w-9" aria-hidden="true" />
@@ -282,7 +282,7 @@ export function BlindDashboard() {
           type="button"
           onClick={handleVoiceDestinationSearch}
           aria-label="Search Destination using Voice"
-          className="min-h-[140px] rounded-3xl bg-gradient-to-br from-[#101B3D] to-[#27408B] text-white border-2 border-[#25C9E8]/60 p-6 text-left shadow-lg hover:brightness-110 transition-all focus:ring-4 focus:ring-[#25C9E8] cursor-pointer flex flex-col justify-between"
+          className="min-h-[140px] rounded-2xl bg-[#0F172A] hover:bg-slate-800 text-white border border-slate-700 p-6 text-left shadow-sm transition-colors focus:ring-4 focus:ring-sky-400 cursor-pointer flex flex-col justify-between"
         >
           <div className="flex items-center justify-between w-full">
             <Mic className="h-9 w-9 text-[#25C9E8]" aria-hidden="true" />
@@ -307,7 +307,7 @@ export function BlindDashboard() {
             speakPriority('Opening AI Camera Obstacle Detection. Grant camera permission when prompted.', true);
             navigate('/vision?autostart=1');
           }}
-          className="min-h-[140px] rounded-3xl bg-gradient-to-br from-[#1E1B4B] to-[#6B54F7] text-white p-6 text-left shadow-lg hover:brightness-110 transition-all focus:ring-4 focus:ring-[#25C9E8] cursor-pointer flex flex-col justify-between"
+          className="min-h-[140px] rounded-2xl bg-[#0F766E] hover:bg-[#115E59] text-white border border-teal-800 p-6 text-left shadow-sm transition-colors focus:ring-4 focus:ring-teal-300 cursor-pointer flex flex-col justify-between"
         >
           <div className="flex items-center justify-between w-full">
             <Camera className="h-9 w-9 text-[#A5F3FC]" aria-hidden="true" />
@@ -325,7 +325,7 @@ export function BlindDashboard() {
         <button
           type="button"
           onClick={handleDescribeSurroundings}
-          className="min-h-[140px] rounded-3xl border-2 border-[#3867FF] bg-[var(--bg-surface)] p-6 text-left shadow-sm hover:bg-[var(--bg-elevated)] transition-all focus:ring-4 focus:ring-[#3867FF]/40 cursor-pointer flex flex-col justify-between"
+          className="min-h-[140px] rounded-2xl border-2 border-[#1D4ED8] bg-[var(--bg-surface)] p-6 text-left shadow-sm hover:bg-[var(--bg-elevated)] transition-colors focus:ring-4 focus:ring-blue-400/40 cursor-pointer flex flex-col justify-between"
         >
           <div className="flex items-center justify-between w-full">
             <Ear className="h-9 w-9 text-[#3867FF]" aria-hidden="true" />
@@ -349,7 +349,7 @@ export function BlindDashboard() {
             speakPriority('Opening Emergency Assistance.', true);
             navigate('/emergency');
           }}
-          className="min-h-[140px] rounded-3xl bg-gradient-to-br from-[#DC2626] to-[#E11D48] text-white p-6 text-left shadow-lg hover:brightness-110 transition-all focus:ring-4 focus:ring-red-300 cursor-pointer flex flex-col justify-between"
+          className="min-h-[140px] rounded-2xl bg-red-600 hover:bg-red-700 border border-red-700 text-white p-6 text-left shadow-sm transition-colors focus:ring-4 focus:ring-red-300 cursor-pointer flex flex-col justify-between"
         >
           <div className="flex items-center justify-between w-full">
             <ShieldAlert className="h-9 w-9" aria-hidden="true" />

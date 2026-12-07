@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowUpRight,
-  Bot,
   Check,
   ChevronDown,
   ChevronUp,
@@ -14,7 +13,6 @@ import {
   RotateCcw,
   Send,
   ShieldAlert,
-  Sparkles,
   Square,
   Trash2,
   Volume2,
@@ -104,41 +102,38 @@ function AssistantOrb({
   size?: 'sm' | 'md';
 }) {
   const dim = size === 'sm' ? 'h-9 w-9' : 'h-11 w-11';
-  const ringColor =
+  const bgColor =
     state === 'listening'
-      ? 'from-[#FF9B54] via-[#f59e0b] to-[#ef4444]'
+      ? 'bg-amber-600'
       : state === 'speaking'
-        ? 'from-[#12BFA5] via-[#25C9E8] to-[#3867FF]'
+        ? 'bg-[#0F766E]'
         : state === 'thinking'
-          ? 'from-[#8057F5] via-[#3867FF] to-[#25C9E8]'
+          ? 'bg-[#1D4ED8]'
           : state === 'error'
-            ? 'from-[#DC2626] to-[#E11D48]'
-            : 'from-[#3867FF] via-[#8057F5] to-[#25C9E8]';
+            ? 'bg-red-600'
+            : 'bg-[#1D4ED8]';
 
   return (
     <span
       className={clsx(
-        'relative inline-flex shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br text-white shadow-md',
+        'relative inline-flex shrink-0 items-center justify-center rounded-xl text-white',
         dim,
-        ringColor,
-        state === 'listening' || state === 'thinking' || state === 'speaking'
-          ? 'animate-pulse'
-          : ''
+        bgColor
       )}
       aria-hidden="true"
     >
-      <Bot className={size === 'sm' ? 'h-4.5 w-4.5' : 'h-5.5 w-5.5'} />
+      <Mic className={size === 'sm' ? 'h-4 w-4' : 'h-5 w-5'} />
       <span
         className={clsx(
-          'absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-[#101B3D]',
+          'absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#0F172A]',
           state === 'listening'
-            ? 'bg-[#FF9B54]'
+            ? 'bg-amber-400'
             : state === 'speaking'
-              ? 'bg-[#12BFA5]'
+              ? 'bg-emerald-400'
               : state === 'thinking'
-                ? 'bg-[#25C9E8]'
+                ? 'bg-sky-400'
                 : state === 'error'
-                  ? 'bg-red-500'
+                  ? 'bg-red-400'
                   : 'bg-emerald-400'
         )}
       />
@@ -165,8 +160,9 @@ export function AiAssistantWidget() {
     wakeWordPaused,
     wakeWordSupported,
     wakeWordError,
+    micPermissionDenied,
     enableWakeWord,
-    disableWakeWord,
+    setWakeWordPreferencePersistently,
     togglePauseWakeWord,
     registerWakeHandler,
     pendingConfirmation,
@@ -268,14 +264,25 @@ export function AiAssistantWidget() {
               preferences.alertSettings?.audioAlerts !== false)));
       if (!autoSpeakAllowed) return;
 
+      const assistantPrefs = preferences.assistantPreferences;
       speakText(text, {
         volume: preferences.alertVolume,
-        lang: preferences.preferredLanguage,
-        rate: preferences.communicationPreferences?.speechRate ?? 0.98,
-        voiceName: preferences.communicationPreferences?.voiceName,
+        lang: assistantPrefs?.voiceLanguage || preferences.preferredLanguage,
+        rate:
+          assistantPrefs?.speechSpeed ??
+          preferences.communicationPreferences?.speechRate ??
+          0.98,
+        voiceName:
+          assistantPrefs?.voiceName ||
+          preferences.communicationPreferences?.voiceName,
         interrupt: true,
         onStart: () => setSpeaking(true),
-        onEnd: () => setSpeaking(false),
+        onEnd: () => {
+          setSpeaking(false);
+          if (wakeWordEnabled && !wakeWordPaused) {
+            setActionState('LISTENING', 'Listening for "Hey NAVI"...');
+          }
+        },
       });
     },
     [
@@ -283,11 +290,15 @@ export function AiAssistantWidget() {
       config.isDeaf,
       preferences.alertSettings?.audioAlerts,
       preferences.alertVolume,
+      preferences.assistantPreferences,
       preferences.communicationPreferences?.speechRate,
       preferences.communicationPreferences?.voiceName,
       preferences.preferredLanguage,
       preferences.voiceInstructions,
+      setActionState,
       ttsSupported,
+      wakeWordEnabled,
+      wakeWordPaused,
     ]
   );
 
@@ -354,7 +365,7 @@ export function AiAssistantWidget() {
           },
           prompt,
           onConfirm: async () => {
-            disableWakeWord();
+            await setWakeWordPreferencePersistently(false);
             logout();
             navigate('/');
           },
@@ -493,7 +504,6 @@ export function AiAssistantWidget() {
     },
     [
       config.isDeaf,
-      disableWakeWord,
       dispatchRouteCommand,
       executeSafeNavigate,
       location.pathname,
@@ -501,6 +511,7 @@ export function AiAssistantWidget() {
       navigate,
       setActionState,
       setPendingConfirmation,
+      setWakeWordPreferencePersistently,
       speakAssistantReply,
       startPageWalkthrough,
       triggerNavHighlight,
@@ -723,11 +734,12 @@ export function AiAssistantWidget() {
         triggerDeviceVibration([50, 40, 50]);
       }
       if (commandText && commandText.trim().length > 0) {
+        setActionState('UNDERSTANDING', `Heard "Hey NAVI": ${commandText}`);
         void submitPrompt(commandText);
       } else {
-        setActionState('LISTENING', 'Yes? Say or type what you need...');
+        setActionState('LISTENING', 'NAVI listening — speak or type your command...');
         if (!config.isDeaf) {
-          speakAssistantReply('I am listening. How can I help?');
+          speakAssistantReply('NAVI listening. How can I help?');
         }
       }
     });
@@ -791,13 +803,12 @@ export function AiAssistantWidget() {
           }}
           aria-label="Open NAVIGUIDE AI Assistant — NAVI"
           aria-expanded={false}
-          className="group flex items-center gap-3 rounded-2xl bg-[#101B3D] text-white p-2.5 pr-4 shadow-2xl border border-[#3867FF]/45 hover:border-[#25C9E8] transition-all cursor-pointer focus-visible:outline-3 focus-visible:outline-[#25C9E8]"
+          className="group flex items-center gap-3 rounded-xl bg-[#0F172A] text-white p-2.5 pr-4 shadow-lg border border-slate-700 hover:border-[#1D4ED8] transition-colors cursor-pointer focus-visible:outline-3 focus-visible:outline-sky-400"
         >
           <AssistantOrb state={wakeWordEnabled && !wakeWordPaused ? 'listening' : 'idle'} size="sm" />
           <div className="text-left">
-            <span className="block text-xs font-extrabold tracking-tight flex items-center gap-1.5">
-              <Sparkles className="h-3 w-3 text-[#25C9E8]" aria-hidden="true" />
-              NAVI &bull; NAVIGUIDE AI
+            <span className="block text-xs font-bold tracking-tight">
+              NAVI &bull; Assistant
             </span>
             <span className="block text-[11px] text-slate-300">
               {wakeWordEnabled && !wakeWordPaused
@@ -805,8 +816,8 @@ export function AiAssistantWidget() {
                 : config.isBlind
                   ? 'Voice & Audio Guide'
                   : config.isNonSpeaking
-                    ? 'Quick AI Commands'
-                    : 'Ask NAVI Assistant'}
+                    ? 'Quick Commands'
+                    : 'Open Guide'}
             </span>
           </div>
         </button>
@@ -818,10 +829,10 @@ export function AiAssistantWidget() {
           role="dialog"
           aria-modal="false"
           aria-label="NAVI — NAVIGUIDE AI Assistant"
-          className="w-[calc(100vw-2rem)] sm:w-[420px] max-h-[82vh] flex flex-col rounded-3xl surface-card border-2 border-[#3867FF]/40 shadow-2xl overflow-hidden page-enter"
+          className="w-[calc(100vw-2rem)] sm:w-[420px] max-h-[82vh] flex flex-col rounded-2xl surface-card border border-slate-300 dark:border-slate-700 shadow-xl overflow-hidden"
         >
-          {/* Top Gradient Header */}
-          <header className="hero-mesh-bg text-white px-4 py-3 flex items-center justify-between gap-2">
+          {/* Top Slate Header */}
+          <header className="bg-[#0F172A] border-b border-slate-800 text-white px-4 py-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-3 min-w-0">
               <AssistantOrb state={orbState} size="sm" />
               <div className="min-w-0">
@@ -933,14 +944,25 @@ export function AiAssistantWidget() {
                 </div>
 
                 {/* Explicit Foreground "Hey NAVI" Wake-Phrase Bar */}
-                {!config.isNonSpeaking && (
+                {preferences.assistantPreferences?.naviEnabled === false ? (
+                  <div className="pt-1 border-t border-[var(--border-subtle)]/70 flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-[var(--text-secondary)]">
+                      NAVI voice assistant is turned OFF in Settings.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => executeSafeNavigate('/settings')}
+                      className="font-bold text-[#3867FF] underline cursor-pointer"
+                    >
+                      Open Settings
+                    </button>
+                  </div>
+                ) : !config.isNonSpeaking && (
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border-subtle)]/70">
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() =>
-                          wakeWordEnabled ? disableWakeWord() : enableWakeWord()
-                        }
+                        onClick={() => void setWakeWordPreferencePersistently(!wakeWordEnabled)}
                         disabled={!wakeWordSupported || !user}
                         aria-pressed={wakeWordEnabled}
                         className={clsx(
@@ -975,13 +997,22 @@ export function AiAssistantWidget() {
                           )}
                         </button>
                       )}
+                      {micPermissionDenied && user && (
+                        <button
+                          type="button"
+                          onClick={() => enableWakeWord()}
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300 cursor-pointer"
+                        >
+                          Retry Mic
+                        </button>
+                      )}
                     </div>
                     <span className="text-[10px] text-[var(--text-secondary)]">
                       {!user
                         ? 'Sign in to enable voice wake'
                         : !wakeWordSupported
                           ? 'Use mic/text below'
-                          : 'Active tab only'}
+                          : 'Active tab only (not background/locked)'}
                     </span>
                   </div>
                 )}

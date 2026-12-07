@@ -5,7 +5,10 @@ import {
   AlertTriangle,
   Camera,
   CameraOff,
+  Eye,
+  Loader2,
   Scan,
+  ShieldCheck,
   Sparkles,
   Volume2,
   VolumeX,
@@ -13,15 +16,21 @@ import {
 import { AppShell } from '../components/layout/AppShell';
 import { Badge, Button, Card, EmptyState } from '../components/ui/Primitives';
 import { useAccessibility, useAccessibilityConfig } from '../contexts/AccessibilityContext';
+import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
 import {
+  analyzeVideoFrameVisibility,
+  captureCompressedVideoFrame,
   detectWithCocoSsd,
+  evaluateDeviceTiltGuidance,
   generateSimulatedDemoDetections,
   loadCocoSsdDetector,
   scanSpecializedGroundHazards,
   type DetectedObstacle,
+  type DeviceOrientationReading,
   type VisionModelStatus,
 } from '../lib/visionAdapter';
+import type { CameraGuidanceResult, PythonVisionStatus, VisionAnalysisResult } from '../types';
 import {
   buildPersonalizedAlert,
   type PersonalizedAlert,
@@ -30,6 +39,7 @@ import { speakText } from '../lib/speech';
 
 export function VisionAssistantPage() {
   const [searchParams] = useSearchParams();
+  const { user, updatePreferences } = useAuth();
   const { preferences, resolvedExperience, pushVisualAlert, announce } = useAccessibility();
   const config = useAccessibilityConfig();
   const queryClient = useQueryClient();
@@ -38,14 +48,37 @@ export function VisionAssistantPage() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const scanTimerRef = useRef<number | null>(null);
-  const lastSpokenRef = useRef<{ msg: string; ts: number }>({ msg: '', ts: 0 });
+  const sceneTimerRef = useRef<number | null>(null);
+  const isScanningRef = useRef(false);
+  const lastSpokenMapRef = useRef<Map<string, number>>(new Map());
+  const lastGeminiAtRef = useRef<number>(0);
+  const orientationRef = useRef<DeviceOrientationReading>({ beta: null, gamma: null });
+  const badGuidanceStreakRef = useRef(0);
+  const okGuidanceStreakRef = useRef(0);
+  const wasBadAngleRef = useRef(false);
+  const lastGuidanceVoiceRef = useRef<{ status: string; at: number }>({ status: 'OK', at: 0 });
 
   const [cameraActive, setCameraActive] = useState(false);
+  const [streamResolution, setStreamResolution] = useState<string | null>(null);
+  const [cvEngine, setCvEngine] = useState<'BROWSER' | 'PYTHON'>('BROWSER');
+  const [pythonStatus, setPythonStatus] = useState<PythonVisionStatus | null>(null);
+  const [pythonLatencyMs, setPythonLatencyMs] = useState<number | null>(null);
+  const [cameraGuidance, setCameraGuidance] = useState<CameraGuidanceResult | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [demoMode, setDemoMode] = useState(false);
   const [voiceAlerts, setVoiceAlerts] = useState(config.spokenAlerts !== 'disabled');
   const [specializedScan, setSpecializedScan] = useState(true);
   const [continuousScan, setContinuousScan] = useState(false);
+  const [localOnlyMode, setLocalOnlyMode] = useState(
+    !(preferences.assistantPreferences?.allowGeminiVision ?? false)
+  );
+  const [geminiConsent, setGeminiConsent] = useState(
+    preferences.assistantPreferences?.allowGeminiVision ?? false
+  );
+  const [autoSceneDescribe, setAutoSceneDescribe] = useState(false);
+  const [sceneLoading, setSceneLoading] = useState(false);
+  const [sceneResult, setSceneResult] = useState<VisionAnalysisResult | null>(null);
+  const [sceneError, setSceneError] = useState<string | null>(null);
   const [latestAlert, setLatestAlert] = useState<PersonalizedAlert | null>(null);
   const [modelStatus, setModelStatus] = useState<VisionModelStatus>({
     state: 'IDLE',
@@ -63,19 +96,47 @@ export function VisionAssistantPage() {
   });
 
   useEffect(() => {
-    if (searchParams.get('autostart') === '1') {
-      void startCamera();
-    }
-    return () => {
-      stopCamera();
-    };
-  }, []);
+    void api.vision
+      .pythonStatus()
+      .then((st) => {
+        setPythonStatus(st);
+        if (st.available) {
+          setCvEngine('PYTHON');
+        }
+      })
+      .catch(() => {
+        setPythonStatus(null);
+      });
+      if (searchParams.get('autostart') === '1') {
+        void startCamera();
+      }
+      return () => {
+        stopCamera();
+      };
+    }, []);
+
+    useEffect(() => {
+      if (!cameraActive || typeof window === 'undefined') {
+        orientationRef.current = { beta: null, gamma: null };
+        return;
+      }
+      const handleOrientation = (ev: DeviceOrientationEvent) => {
+        orientationRef.current = {
+          beta: typeof ev.beta === 'number' ? ev.beta : null,
+          gamma: typeof ev.gamma === 'number' ? ev.gamma : null,
+        };
+      };
+      window.addEventListener('deviceorientation', handleOrientation);
+      return () => {
+        window.removeEventListener('deviceorientation', handleOrientation);
+      };
+    }, [cameraActive]);
 
   function drawOverlay(items: DetectedObstacle[], width: number, height: number) {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    canvas.width = width;
-    canvas.height = height;
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -83,18 +144,37 @@ export function VisionAssistantPage() {
     for (const det of items) {
       const [x, y, w, h] = det.bbox;
       const isSimulated = det.source === 'SIMULATED_DEMO';
-      ctx.strokeStyle = isSimulated ? '#F59E0B' : '#3B82F6';
-      ctx.lineWidth = 3;
+      const isHigh = det.severity === 'HIGH';
+      ctx.strokeStyle = isSimulated ? '#D97706' : isHigh ? '#EF4444' : '#2563EB';
+      ctx.lineWidth = Math.max(2.5, Math.round(width / 320));
       ctx.strokeRect(x, y, w, h);
 
-      const labelText = `${det.label} (${Math.round(det.confidence * 100)}%) • ${det.position}`;
-      ctx.font = 'bold 14px Inter, sans-serif';
+      const labelText = `${det.label} ${Math.round(det.confidence * 100)}% • ${det.position}`;
+      const fontSize = Math.max(13, Math.round(width / 46));
+      ctx.font = `600 ${fontSize}px Inter, -apple-system, sans-serif`;
       const textWidth = ctx.measureText(labelText).width;
-      ctx.fillStyle = isSimulated ? '#B45309' : '#0A1628';
-      ctx.fillRect(x, Math.max(0, y - 24), textWidth + 14, 24);
+      const pillH = fontSize + 10;
+      const pillY = y >= pillH + 2 ? y - pillH : y + 4;
+      ctx.fillStyle = isSimulated ? '#B45309' : isHigh ? '#B91C1C' : '#0F172A';
+      ctx.fillRect(x, pillY, textWidth + 14, pillH);
       ctx.fillStyle = '#FFFFFF';
-      ctx.fillText(labelText, x + 7, Math.max(16, y - 7));
+      ctx.fillText(labelText, x + 7, pillY + fontSize + 1);
     }
+  }
+
+  async function waitForVideoFrame(video: HTMLVideoElement): Promise<void> {
+    if (video.readyState >= 2 && video.videoWidth > 0) return;
+    await new Promise<void>((resolve) => {
+      const onLoaded = () => {
+        video.removeEventListener('loadedmetadata', onLoaded);
+        resolve();
+      };
+      video.addEventListener('loadedmetadata', onLoaded);
+      window.setTimeout(() => {
+        video.removeEventListener('loadedmetadata', onLoaded);
+        resolve();
+      }, 1500);
+    });
   }
 
   async function startCamera() {
@@ -109,25 +189,54 @@ export function VisionAssistantPage() {
     }
 
     try {
+      const orientationApi = window.DeviceOrientationEvent as unknown as
+        | { requestPermission?: () => Promise<'granted' | 'denied'> }
+        | undefined;
+      if (orientationApi && typeof orientationApi.requestPermission === 'function') {
+        void orientationApi.requestPermission().catch(() => undefined);
+      }
+
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
         audio: false,
       });
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
+        await waitForVideoFrame(videoRef.current);
+        if (videoRef.current.videoWidth > 0) {
+          setStreamResolution(`${videoRef.current.videoWidth}x${videoRef.current.videoHeight}`);
+        }
       }
       setCameraActive(true);
-      setModelStatus({ state: 'LOADING', message: 'Loading TensorFlow.js COCO-SSD model...' });
-      if (config.isBlind) {
-        announce('Camera active. Loading AI obstacle detection model.', { speak: true });
-      }
-      const loaded = await loadCocoSsdDetector();
-      setDetectorModel(loaded.model);
-      setModelStatus(loaded.status);
-      if (config.isBlind) {
-        announce(loaded.status.message, { speak: true });
+      if (cvEngine === 'PYTHON') {
+        setModelStatus({ state: 'READY', message: 'Python OpenCV + MediaPipe CV engine active' });
+        setContinuousScan(true);
+        if (config.isBlind) {
+          announce('Camera active using Python OpenCV engine. Live scanning active.', { speak: true });
+        }
+      } else {
+        setModelStatus({ state: 'LOADING', message: 'Loading TensorFlow.js COCO-SSD model...' });
+        if (config.isBlind) {
+          announce('Camera active. Loading object detection model.', { speak: true });
+        }
+        const loaded = await loadCocoSsdDetector();
+        setDetectorModel(loaded.model);
+        setModelStatus(loaded.status);
+        if (loaded.model) {
+          setContinuousScan(true);
+        }
+        if (config.isBlind) {
+          announce(
+            loaded.model ? `${loaded.status.message}. Live scanning active.` : loaded.status.message,
+            { speak: true }
+          );
+        }
       }
     } catch (err) {
       const msg =
@@ -144,7 +253,12 @@ export function VisionAssistantPage() {
       window.clearInterval(scanTimerRef.current);
       scanTimerRef.current = null;
     }
+    if (sceneTimerRef.current) {
+      window.clearInterval(sceneTimerRef.current);
+      sceneTimerRef.current = null;
+    }
     setContinuousScan(false);
+    setAutoSceneDescribe(false);
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -154,6 +268,13 @@ export function VisionAssistantPage() {
     }
     setCameraActive(false);
     setDemoMode(false);
+    setStreamResolution(null);
+    setCameraGuidance(null);
+    setPythonLatencyMs(null);
+    badGuidanceStreakRef.current = 0;
+    okGuidanceStreakRef.current = 0;
+    wasBadAngleRef.current = false;
+    isScanningRef.current = false;
     setDetections([]);
     const canvas = canvasRef.current;
     if (canvas) {
@@ -162,64 +283,191 @@ export function VisionAssistantPage() {
     }
   }
 
+  function processCameraGuidance(guidance: CameraGuidanceResult | null): {
+    isUsable: boolean;
+    suppressHazards: boolean;
+  } {
+    if (!guidance) {
+      return { isUsable: true, suppressHazards: false };
+    }
+    if (!guidance.isUsable && guidance.message) {
+      okGuidanceStreakRef.current = 0;
+      badGuidanceStreakRef.current += 1;
+      if (badGuidanceStreakRef.current >= 2) {
+        setCameraGuidance(guidance);
+        wasBadAngleRef.current = true;
+        const now = Date.now();
+        const statusChanged = lastGuidanceVoiceRef.current.status !== guidance.status;
+        if (statusChanged || now - lastGuidanceVoiceRef.current.at >= 4500) {
+          lastGuidanceVoiceRef.current = { status: guidance.status, at: now };
+          announce(guidance.message, { speak: voiceAlerts });
+        }
+      }
+      return {
+        isUsable: false,
+        suppressHazards:
+          guidance.status === 'BLOCKED' ||
+          guidance.status === 'TOO_DARK' ||
+          guidance.status === 'TOO_CLOSE',
+      };
+    }
+
+    badGuidanceStreakRef.current = 0;
+    okGuidanceStreakRef.current += 1;
+    setCameraGuidance(guidance);
+    if (wasBadAngleRef.current && okGuidanceStreakRef.current >= 2) {
+      wasBadAngleRef.current = false;
+      lastGuidanceVoiceRef.current = { status: 'OK', at: Date.now() };
+      announce('Camera angle corrected. Surroundings are visible now.', { speak: voiceAlerts });
+    }
+    return { isUsable: true, suppressHazards: false };
+  }
+
   async function runSingleScan() {
-    let found: DetectedObstacle[] = [];
-    if (demoMode) {
-      const w = canvasRef.current?.parentElement?.clientWidth || 640;
-      const h = 360;
-      found = generateSimulatedDemoDetections(w, h);
-      drawOverlay(found, w, h);
-    } else if (cameraActive && videoRef.current && detectorModel) {
-      const video = videoRef.current;
-      const cocoDetections = await detectWithCocoSsd(detectorModel, video);
-      const groundHazards = specializedScan ? scanSpecializedGroundHazards(video) : [];
-      found = [...cocoDetections, ...groundHazards];
-      drawOverlay(found, video.videoWidth || 640, video.videoHeight || 360);
-    } else if (cameraActive && !detectorModel) {
-      setCameraError('AI detection model unavailable. Switch to Simulated Demo Mode to preview UI alerts.');
-      return;
-    }
+    if (isScanningRef.current) return;
+    isScanningRef.current = true;
+    try {
+      let found: DetectedObstacle[] = [];
+      let viewUsable = true;
+      if (demoMode) {
+        const w = 640;
+        const h = 360;
+        found = generateSimulatedDemoDetections(w, h);
+        drawOverlay(found, w, h);
+      } else if (cameraActive && videoRef.current && cvEngine === 'PYTHON') {
+        const video = videoRef.current;
+        if (video.readyState < 2 || video.videoWidth === 0) return;
+        const frame = captureCompressedVideoFrame(video, 640, 0.72);
+        if (!frame) return;
+        try {
+          const pyRes = await api.vision.pythonObstacles({
+            imageBase64: frame,
+            specializedScan,
+          });
+          setPythonLatencyMs(pyRes.processingMs);
 
-    setDetections(found);
-    if (found.length === 0 && config.isBlind && !continuousScan) {
-      speakText('No obstacles detected in the current camera frame.', {
-        volume: preferences.alertVolume,
-        lang: preferences.preferredLanguage,
-      });
-    }
-    if (found.length > 0) {
-      const primary = found[0];
-      const personalized = buildPersonalizedAlert(primary, {
-        ...preferences,
-        voiceInstructions: voiceAlerts,
-      });
-      setLatestAlert(personalized);
-      const now = Date.now();
-      if (
-        primary.alertMessage !== lastSpokenRef.current.msg ||
-        now - lastSpokenRef.current.ts > 3500
-      ) {
-        pushVisualAlert(personalized);
-        lastSpokenRef.current = { msg: primary.alertMessage, ts: now };
+          const scaleX = (video.videoWidth || pyRes.width) / Math.max(1, pyRes.width);
+          const scaleY = (video.videoHeight || pyRes.height) / Math.max(1, pyRes.height);
+          const mapped = pyRes.detections.map((d) => ({
+            ...d,
+            bbox: [
+              Math.round(d.bbox[0] * scaleX),
+              Math.round(d.bbox[1] * scaleY),
+              Math.round(d.bbox[2] * scaleX),
+              Math.round(d.bbox[3] * scaleY),
+            ] as [number, number, number, number],
+          }));
+
+          const baseGuidance: CameraGuidanceResult = pyRes.cameraGuidance ?? {
+            status: pyRes.lowQualityWarning ? 'BLURRY' : 'OK',
+            isUsable: !pyRes.lowQualityWarning,
+            message: pyRes.lowQualityWarning,
+            brightness: pyRes.brightness,
+            contrastStd: 0,
+            sharpness: pyRes.sharpness,
+          };
+          const tiltIssue = evaluateDeviceTiltGuidance(orientationRef.current);
+          const mergedGuidance: CameraGuidanceResult =
+            tiltIssue && baseGuidance.status !== 'BLOCKED' && baseGuidance.status !== 'TOO_DARK'
+              ? {
+                  ...baseGuidance,
+                  status: tiltIssue.status,
+                  isUsable: false,
+                  message: tiltIssue.message,
+                }
+              : baseGuidance;
+
+          const guidanceEval = processCameraGuidance(mergedGuidance);
+          viewUsable = guidanceEval.isUsable;
+          found = guidanceEval.suppressHazards
+            ? mapped.filter((d) => d.source !== 'PYTHON_OPENCV_HAZARD')
+            : mapped;
+          drawOverlay(found, video.videoWidth, video.videoHeight);
+        } catch (pyErr) {
+          setCameraError(
+            pyErr instanceof Error
+              ? `${pyErr.message} Switching to Browser On-Device engine.`
+              : 'Python CV server unavailable. Switched to Browser On-Device engine.'
+          );
+          setCvEngine('BROWSER');
+          return;
+        }
+      } else if (cameraActive && videoRef.current && detectorModel) {
+        const video = videoRef.current;
+        if (video.readyState < 2 || video.videoWidth === 0) return;
+        const cocoDetections = await detectWithCocoSsd(detectorModel, video);
+        const browserGuidance = analyzeVideoFrameVisibility(
+          video,
+          orientationRef.current,
+          cocoDetections.length > 0
+        );
+        const guidanceEval = processCameraGuidance(browserGuidance);
+        viewUsable = guidanceEval.isUsable;
+        const groundHazards =
+          specializedScan && !guidanceEval.suppressHazards
+            ? scanSpecializedGroundHazards(video)
+            : [];
+        found = [...cocoDetections, ...groundHazards];
+        drawOverlay(found, video.videoWidth, video.videoHeight);
+      } else if (cameraActive && !detectorModel) {
+        setCameraError('AI detection model unavailable. Switch to Simulated Demo Mode to preview UI alerts.');
+        return;
       }
 
-      // Persist top detection to backend history (SIMULATED_DEMO or TFJS_COCO_SSD)
-      const persistedSource: 'TFJS_COCO_SSD' | 'SIMULATED_DEMO' =
-        primary.source === 'SIMULATED_DEMO' ? 'SIMULATED_DEMO' : 'TFJS_COCO_SSD';
-      try {
-        await api.detections.create({
-          label: primary.label,
-          confidence: primary.confidence,
-          position: primary.position,
-          source: persistedSource,
-          snapshotNote: primary.alertMessage,
+      setDetections(found);
+      if (found.length === 0 && config.isBlind && !continuousScan && viewUsable) {
+        speakText('No obstacles detected in the current camera frame.', {
+          volume: preferences.alertVolume,
+          lang: preferences.preferredLanguage,
         });
-        void queryClient.invalidateQueries({ queryKey: ['detections'] });
-      } catch {
-        // non-blocking if offline
       }
+      if (found.length > 0) {
+        const primary = found[0];
+        const personalized = buildPersonalizedAlert(primary, {
+          ...preferences,
+          voiceInstructions: voiceAlerts,
+        });
+        setLatestAlert(personalized);
+        const now = Date.now();
+        const dedupeKey = `${primary.label}-${primary.position}`;
+        const prevTs = lastSpokenMapRef.current.get(dedupeKey) ?? 0;
+        const cooldownMs = primary.severity === 'HIGH' ? 4000 : 6500;
+        if (now - prevTs > cooldownMs) {
+          pushVisualAlert(personalized);
+          lastSpokenMapRef.current.set(dedupeKey, now);
+        }
+
+        // Persist top detection to backend history (SIMULATED_DEMO or TFJS_COCO_SSD)
+        const persistedSource: 'TFJS_COCO_SSD' | 'SIMULATED_DEMO' =
+          primary.source === 'SIMULATED_DEMO' ? 'SIMULATED_DEMO' : 'TFJS_COCO_SSD';
+        try {
+          await api.detections.create({
+            label: primary.label,
+            confidence: primary.confidence,
+            position: primary.position,
+            source: persistedSource,
+            snapshotNote: primary.alertMessage,
+          });
+          void queryClient.invalidateQueries({ queryKey: ['detections'] });
+        } catch {
+          // non-blocking if offline
+        }
+      }
+    } finally {
+      isScanningRef.current = false;
     }
   }
+
+  useEffect(() => {
+    if (cameraActive && cvEngine === 'BROWSER' && !detectorModel) {
+      setModelStatus({ state: 'LOADING', message: 'Loading TensorFlow.js COCO-SSD model...' });
+      void loadCocoSsdDetector().then((loaded) => {
+        setDetectorModel(loaded.model);
+        setModelStatus(loaded.status);
+        if (loaded.model) setContinuousScan(true);
+      });
+    }
+  }, [cameraActive, cvEngine, detectorModel]);
 
   useEffect(() => {
     if (!continuousScan) {
@@ -232,14 +480,104 @@ export function VisionAssistantPage() {
     void runSingleScan();
     scanTimerRef.current = window.setInterval(() => {
       void runSingleScan();
-    }, 1800);
+    }, 350);
     return () => {
       if (scanTimerRef.current) {
         window.clearInterval(scanTimerRef.current);
         scanTimerRef.current = null;
       }
     };
-  }, [continuousScan, demoMode, cameraActive, detectorModel, voiceAlerts]);
+  }, [continuousScan, cvEngine, demoMode, cameraActive, detectorModel, specializedScan, voiceAlerts]);
+
+  async function handleGrantGeminiConsent(enabled: boolean) {
+    setGeminiConsent(enabled);
+    setLocalOnlyMode(!enabled);
+    if (user && preferences.assistantPreferences) {
+      try {
+        await updatePreferences({
+          assistantPreferences: {
+            ...preferences.assistantPreferences,
+            allowGeminiVision: enabled,
+          },
+        });
+      } catch {
+        // non-blocking
+      }
+    }
+  }
+
+  async function describeSceneWithGemini() {
+    if (!cameraActive || !videoRef.current || sceneLoading) return;
+    if (localOnlyMode || !geminiConsent) {
+      setSceneError('Local-Only mode is active. Grant Gemini Vision consent above to describe scenes.');
+      return;
+    }
+    if (!user) {
+      setSceneError('Sign in to use Gemini Vision contextual scene descriptions. Local obstacle detection still runs free in your browser.');
+      return;
+    }
+    const now = Date.now();
+    if (now - lastGeminiAtRef.current < 8000) {
+      setSceneError('Please wait a few seconds before sending the next sampled frame to Gemini Vision.');
+      return;
+    }
+    const frameDataUrl = captureCompressedVideoFrame(videoRef.current, 640, 0.72);
+    if (!frameDataUrl) {
+      setSceneError('Camera video frame is not ready yet.');
+      return;
+    }
+
+    lastGeminiAtRef.current = now;
+    setSceneLoading(true);
+    setSceneError(null);
+    try {
+      const localSummary =
+        detections.length > 0
+          ? detections.map((d) => `${d.label} (${d.position})`).join(', ')
+          : 'No COCO-SSD obstacles in current frame';
+      const result = await api.assistant.analyzeVision({
+        imageBase64: frameDataUrl,
+        mimeType: 'image/jpeg',
+        mode: 'OBSTACLE_SCENE',
+        userConsentConfirmed: true,
+        localDetectionsSummary: localSummary,
+      });
+      setSceneResult(result);
+      if (voiceAlerts && result.shouldSpeak) {
+        speakText(result.description, {
+          volume: preferences.alertVolume,
+          lang: preferences.assistantPreferences?.voiceLanguage || preferences.preferredLanguage,
+          rate: preferences.assistantPreferences?.speechSpeed ?? 0.98,
+          voiceName: preferences.assistantPreferences?.voiceName,
+        });
+      }
+    } catch (err) {
+      setSceneError(
+        err instanceof Error ? err.message : 'Could not analyze scene with Gemini Vision right now.'
+      );
+    } finally {
+      setSceneLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!autoSceneDescribe || !cameraActive || localOnlyMode || !geminiConsent) {
+      if (sceneTimerRef.current) {
+        window.clearInterval(sceneTimerRef.current);
+        sceneTimerRef.current = null;
+      }
+      return;
+    }
+    sceneTimerRef.current = window.setInterval(() => {
+      void describeSceneWithGemini();
+    }, 12_000);
+    return () => {
+      if (sceneTimerRef.current) {
+        window.clearInterval(sceneTimerRef.current);
+        sceneTimerRef.current = null;
+      }
+    };
+  }, [autoSceneDescribe, cameraActive, geminiConsent, localOnlyMode]);
 
   function handleCaptureImage() {
     if (!videoRef.current || !cameraActive) return;
@@ -291,8 +629,13 @@ export function VisionAssistantPage() {
           <div className="h-9 w-9 shrink-0 rounded-xl bg-[#3867FF]/15 text-[#3867FF] flex items-center justify-center">
             <AlertTriangle className="h-5 w-5" aria-hidden="true" />
           </div>
-          <div className="text-xs sm:text-sm leading-relaxed">
-            <strong>Honest AI Capability Notice ({resolvedExperience} Alert Engine):</strong> Detections show object class, model confidence, and relative frame position (left, center, right). Specialized ground-hazard checks are labeled <code className="font-mono">HEURISTIC_HAZARD</code>, and demo previews are labeled <code className="font-mono">SIMULATED_DEMO</code>. Physical distance in meters is <strong>not</strong> claimed without depth sensors.
+          <div className="text-xs sm:text-sm leading-relaxed space-y-1">
+            <p>
+              <strong>Safety &amp; Honest AI Capability Notice ({resolvedExperience} Alert Engine):</strong> Local TensorFlow.js COCO-SSD detects obstacles and frame position (left, center, right) without storing images. Do <strong>not</strong> instruct or rely on camera AI to cross roads, and do <strong>not</strong> use it to replace a white cane or guide dog.
+            </p>
+            <p className="text-[var(--text-secondary)]">
+              Specialized checks use <code className="font-mono">HEURISTIC_HAZARD</code>; simulated previews are labeled <code className="font-mono">SIMULATED_DEMO</code>. Metric distances in meters are never invented.
+            </p>
           </div>
         </div>
 
@@ -336,6 +679,20 @@ export function VisionAssistantPage() {
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button
+                  variant={cvEngine === 'PYTHON' ? 'primary' : 'outline'}
+                  size="sm"
+                  onClick={() => setCvEngine('PYTHON')}
+                >
+                  Python CV ({pythonStatus?.available ? 'Ready' : 'Offline'})
+                </Button>
+                <Button
+                  variant={cvEngine === 'BROWSER' ? 'primary' : 'outline'}
+                  size="sm"
+                  onClick={() => setCvEngine('BROWSER')}
+                >
+                  Browser On-Device
+                </Button>
+                <Button
                   variant={specializedScan ? 'secondary' : 'outline'}
                   size="sm"
                   onClick={() => setSpecializedScan((s) => !s)}
@@ -355,6 +712,36 @@ export function VisionAssistantPage() {
               </div>
             </div>
 
+            {cvEngine === 'PYTHON' && pythonStatus && (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong>Python CV Engine:</strong> {pythonStatus.message}
+                  {pythonLatencyMs !== null ? ` • ${pythonLatencyMs}ms/frame` : ''}
+                </span>
+                {cameraActive && cameraGuidance?.isUsable && (
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                    Camera angle clear &bull; Surroundings visible
+                  </span>
+                )}
+              </div>
+            )}
+
+            {cameraActive && cameraGuidance && !cameraGuidance.isUsable && cameraGuidance.message && (
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="rounded-xl bg-amber-500/15 border border-amber-500/40 px-4 py-3 text-sm font-semibold text-amber-900 dark:text-amber-200 flex items-start gap-2.5"
+              >
+                <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-300 mt-0.5" aria-hidden="true" />
+                <div>
+                  <p className="text-xs uppercase tracking-wide font-extrabold text-amber-700 dark:text-amber-300">
+                    Adjust Phone / Camera Position ({cameraGuidance.status.replace('_', ' ')})
+                  </p>
+                  <p className="mt-0.5">{cameraGuidance.message}</p>
+                </div>
+              </div>
+            )}
+
             {cameraError && (
               <div
                 role="alert"
@@ -364,64 +751,58 @@ export function VisionAssistantPage() {
               </div>
             )}
 
-            <div className="relative w-full h-[330px] sm:h-[420px] rounded-2xl overflow-hidden bg-[#101B3D] border border-white/15 flex items-center justify-center shadow-inner">
-              {/* Futuristic HUD corner brackets */}
-              <span className="pointer-events-none absolute top-3 left-3 h-5 w-5 border-t-2 border-l-2 border-[#25C9E8]/80 rounded-tl-md z-10" aria-hidden="true" />
-              <span className="pointer-events-none absolute top-3 right-3 h-5 w-5 border-t-2 border-r-2 border-[#25C9E8]/80 rounded-tr-md z-10" aria-hidden="true" />
-              <span className="pointer-events-none absolute bottom-3 left-3 h-5 w-5 border-b-2 border-l-2 border-[#25C9E8]/80 rounded-bl-md z-10" aria-hidden="true" />
-              <span className="pointer-events-none absolute bottom-3 right-3 h-5 w-5 border-b-2 border-r-2 border-[#25C9E8]/80 rounded-br-md z-10" aria-hidden="true" />
-
-              {/* Animated scan sweep beam while camera/demo is active */}
-              {(cameraActive || demoMode) && (
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 h-0.5 bg-gradient-to-r from-transparent via-[#25C9E8] to-transparent opacity-80 animate-scan-sweep z-10"
-                />
+            <div className="relative w-full aspect-video max-h-[460px] rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center">
+              {cameraActive && streamResolution && (
+                <span className="absolute top-3 left-3 z-20 rounded-md bg-slate-950/80 border border-white/15 px-2 py-0.5 text-[11px] font-mono text-slate-200">
+                  {streamResolution} &bull; Live
+                </span>
               )}
 
               <video
                 ref={videoRef}
                 playsInline
                 muted
-                className={`h-full w-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
+                className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-150 ${
+                  cameraActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                }`}
               />
               {demoMode && !cameraActive && (
-                <div className="absolute inset-0 hero-mesh-bg flex flex-col items-center justify-center text-white p-6 text-center">
-                  <Sparkles className="h-10 w-10 text-[#FF9B54] mb-2" aria-hidden="true" />
-                  <p className="font-bold text-[#FF9B54]">
+                <div className="absolute inset-0 bg-slate-950 flex flex-col items-center justify-center text-white p-6 text-center">
+                  <Sparkles className="h-9 w-9 text-[#D97706] mb-2" aria-hidden="true" />
+                  <p className="font-bold text-[#FDBA74]">
                     SIMULATED DEMO PREVIEW (NOT LIVE CAMERA AI)
                   </p>
-                  <p className="text-xs text-slate-200 max-w-md mt-1">
+                  <p className="text-xs text-slate-300 max-w-md mt-1">
                     Showing labeled simulated bounding boxes because camera or live inference is in demo mode.
                   </p>
                 </div>
               )}
               {!cameraActive && !demoMode && (
-                <div className="text-center text-slate-200 p-6 space-y-3">
-                  <div className="h-14 w-14 mx-auto rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center">
-                    <Camera className="h-7 w-7 text-[#25C9E8]" aria-hidden="true" />
+                <div className="relative z-10 text-center text-slate-200 p-6 space-y-3">
+                  <div className="h-13 w-13 mx-auto rounded-xl bg-white/10 border border-white/15 flex items-center justify-center">
+                    <Camera className="h-6 w-6 text-sky-400" aria-hidden="true" />
                   </div>
                   <p className="text-sm font-medium max-w-sm">
-                    Press &ldquo;Start Camera&rdquo; to scan your surroundings with on-device TensorFlow.js.
+                    Press &ldquo;Start Camera&rdquo; to start live on-device object detection.
                   </p>
                 </div>
               )}
               <canvas
                 ref={canvasRef}
-                className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                className="pointer-events-none absolute inset-0 h-full w-full object-contain"
               />
             </div>
 
             {/* Camera Controls */}
             <div className="flex flex-wrap gap-2.5">
               {!cameraActive ? (
-                <Button size="md" onClick={startCamera}>
-                  <Camera className="h-4 w-4" aria-hidden="true" />
+                <Button size="lg" onClick={startCamera}>
+                  <Camera className="h-5 w-5" aria-hidden="true" />
                   Start Camera
                 </Button>
               ) : (
-                <Button size="md" variant="danger" onClick={stopCamera}>
-                  <CameraOff className="h-4 w-4" aria-hidden="true" />
+                <Button size="lg" variant="danger" onClick={stopCamera}>
+                  <CameraOff className="h-5 w-5" aria-hidden="true" />
                   Stop Camera
                 </Button>
               )}
@@ -447,6 +828,29 @@ export function VisionAssistantPage() {
 
               <Button
                 size="md"
+                variant="primary"
+                disabled={!cameraActive || sceneLoading || localOnlyMode || !geminiConsent}
+                onClick={() => void describeSceneWithGemini()}
+              >
+                {sceneLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-4 w-4" aria-hidden="true" />
+                )}
+                Describe Scene (Gemini)
+              </Button>
+
+              <Button
+                size="md"
+                variant={autoSceneDescribe ? 'secondary' : 'outline'}
+                disabled={!cameraActive || localOnlyMode || !geminiConsent}
+                onClick={() => setAutoSceneDescribe((v) => !v)}
+              >
+                {autoSceneDescribe ? 'Auto Gemini Scene: ON (12s)' : 'Auto Gemini Scene: OFF'}
+              </Button>
+
+              <Button
+                size="md"
                 variant="outline"
                 disabled={!cameraActive}
                 onClick={handleCaptureImage}
@@ -458,6 +862,60 @@ export function VisionAssistantPage() {
                 <Sparkles className="h-4 w-4 text-[#FF9B54]" aria-hidden="true" />
                 Demo Mode (Simulated)
               </Button>
+            </div>
+
+            {/* Privacy / Consent & Local-Only Toggle */}
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-3 text-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold flex items-center gap-1.5 text-[var(--text-primary)]">
+                  <ShieldCheck className="h-4 w-4 text-[#12BFA5]" aria-hidden="true" />
+                  Privacy Control: {localOnlyMode ? 'Local-Only On-Device Detection' : 'Gemini Vision Enabled (Sampled Only)'}
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={localOnlyMode ? 'primary' : 'outline'}
+                    onClick={() => void handleGrantGeminiConsent(false)}
+                  >
+                    Local-Only Mode
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={!localOnlyMode && geminiConsent ? 'accent' : 'outline'}
+                    onClick={() => void handleGrantGeminiConsent(true)}
+                  >
+                    Allow Gemini Scene Sampling
+                  </Button>
+                </div>
+              </div>
+              <p className="text-[var(--text-secondary)]">
+                Camera frames are never stored by default. In Local-Only mode, zero images leave your browser. Allowing Gemini Vision sends compressed sampled frames only when triggered.
+              </p>
+              {sceneError && (
+                <p role="alert" className="font-semibold text-amber-700 dark:text-amber-300">
+                  {sceneError}
+                </p>
+              )}
+              {sceneResult && (
+                <div role="status" className="rounded-xl border border-[#3867FF]/35 bg-[#3867FF]/8 p-3 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-[#3867FF]">
+                      NAVI Scene Description ({sceneResult.model})
+                    </span>
+                    <Badge tone={sceneResult.confidenceLevel === 'HIGH' ? 'teal' : 'orange'}>
+                      {sceneResult.confidenceLevel}
+                    </Badge>
+                  </div>
+                  <p className="text-sm font-semibold text-[var(--text-primary)]">
+                    {sceneResult.description}
+                  </p>
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    <strong>Observed:</strong> {sceneResult.observation} &bull; {sceneResult.safetyNotice}
+                  </p>
+                </div>
+              )}
             </div>
 
             {capturedSnapshot && (
@@ -507,8 +965,8 @@ export function VisionAssistantPage() {
                           <div
                             className={`h-full rounded-full ${
                               d.source === 'SIMULATED_DEMO'
-                                ? 'bg-[#FF9B54]'
-                                : 'bg-gradient-to-r from-[#3867FF] to-[#25C9E8]'
+                                ? 'bg-amber-600'
+                                : 'bg-[#1D4ED8]'
                             }`}
                             style={{ width: `${Math.min(100, Math.max(8, confPct))}%` }}
                           />

@@ -213,15 +213,15 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
   },
   {
     route: '/sign-language',
-    title: 'Sign Language Guide',
+    title: 'Camera Communication & Sign Assistant',
     requiresAuth: true,
-    summary: 'Visual sign-language reference cards for essential, navigation, and emergency phrases.',
-    steps: ['Browse cards by category for quick communication assistance.'],
+    summary: 'Camera Communication Assistant for supported hand gestures, editable text-to-speech, quick phrases, and sign cards.',
+    steps: ['Start Camera to recognize supported gestures, edit and speak phrases aloud, or tap quick communication cards.'],
     sections: [
       {
         id: 'signs-grid',
-        title: 'Sign Reference Cards',
-        summary: 'Visual step-by-step instructions for helpful travel and emergency signs.',
+        title: 'Camera Communication Assistant & Sign Cards',
+        summary: 'Detect supported hand gestures with confirmation before speaking, or use quick phrases and sign cards.',
       },
     ],
   },
@@ -297,6 +297,11 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
         id: 'settings-interface',
         title: 'Interface & Alert Toggles',
         summary: 'Customize contrast, text size, reduced motion, speech speed, and vibration.',
+      },
+      {
+        id: 'settings-navi',
+        title: 'NAVI Voice Assistant & Camera AI',
+        summary: 'Toggle NAVI, "Hey NAVI" wake-word, voice language, speed, voice selection, Test Voice, and Gemini Vision consent.',
       },
       {
         id: 'settings-privacy',
@@ -544,7 +549,7 @@ export function resolveSafeOfflineAssistantCommand(
     { pattern: /\b(settings|preference|profile|accessibility|voice guidance)\b/i, url: '/settings', label: 'Profile & Settings', actionType: 'openSettings' },
     { pattern: /\b(report|barrier)\b/i, url: '/reports', label: 'Community Reports', actionType: 'navigateToPage' },
     { pattern: /\b(history|past trips)\b/i, url: '/history', label: 'Navigation History', actionType: 'navigateToPage' },
-    { pattern: /\b(sign language|signs)\b/i, url: '/sign-language', label: 'Sign Language Guide', actionType: 'navigateToPage' },
+    { pattern: /\b(sign language|signs|communication assistance|camera communication|gesture)\b/i, url: '/sign-language', label: 'Camera Communication & Sign Assistant', actionType: 'navigateToPage' },
   ];
 
   for (const item of intentRoutes) {

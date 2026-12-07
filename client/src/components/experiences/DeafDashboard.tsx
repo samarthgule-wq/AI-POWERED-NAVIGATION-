@@ -166,9 +166,9 @@ export function DeafDashboard() {
   return (
     <div className="space-y-6" aria-label="Deaf Visual-First Dashboard">
       {/* Deaf Mode Visual Status Header Strip */}
-      <div className="rounded-3xl border-2 border-[#FF9B54]/50 bg-gradient-to-r from-[#FF9B54]/14 via-amber-500/10 to-[#25C9E8]/10 p-5 flex flex-wrap items-center justify-between gap-4">
+      <div className="rounded-2xl border border-amber-500/45 bg-[var(--bg-surface)] p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">
         <div className="flex items-center gap-3.5">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#FF9B54] to-[#F59E0B] text-white shadow-md">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-amber-600 text-white">
             <EarOff className="h-6 w-6" aria-hidden="true" />
           </div>
           <div>
@@ -254,9 +254,9 @@ export function DeafDashboard() {
             </form>
 
             {/* Large Directional Arrow Visual Cue */}
-            <div className="rounded-2xl hero-mesh-bg text-white p-4 flex items-center gap-4 border border-[#FF9B54]/45 shadow-md">
-              <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#3867FF] to-[#25C9E8] shadow">
-                <ArrowUpRight className="h-10 w-10" aria-hidden="true" />
+            <div className="rounded-xl bg-[#0F172A] text-white p-4 flex items-center gap-4 border border-slate-700 shadow-sm">
+              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[#1D4ED8] text-white">
+                <ArrowUpRight className="h-9 w-9" aria-hidden="true" />
               </div>
               <div className="space-y-1">
                 <p className="text-xs font-extrabold uppercase tracking-wider text-[#FDBA74]">

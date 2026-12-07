@@ -84,6 +84,39 @@ export interface AssistantTurnResponse {
   model: string;
 }
 
+export type VisionAnalysisMode =
+  | 'OBSTACLE_SCENE'
+  | 'OTHER_PERSON_ACTION'
+  | 'GESTURE_CONTEXT';
+
+export interface VisionAnalysisInput {
+  imageBase64: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  mode: VisionAnalysisMode;
+  user: PublicUser;
+  localDetectionsSummary?: string;
+  recognizedGesture?: string;
+}
+
+export interface VisionAnalysisResponse {
+  description: string;
+  observation: string;
+  interpretationNote: string;
+  safetyNotice: string;
+  confidenceLevel: 'HIGH' | 'MEDIUM' | 'UNCERTAIN';
+  shouldSpeak: boolean;
+  model: string;
+}
+
+export type GeminiVisionInvoker = (params: {
+  model: string;
+  systemInstruction: string;
+  prompt: string;
+  imageBase64: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  abortSignal: AbortSignal;
+}) => Promise<string | { text: string; usedModel: string }>;
+
 export class AssistantServiceError extends Error {
   statusCode: number;
   code: GeminiHealthCode | 'INVALID_AI_RESPONSE';
@@ -780,6 +813,257 @@ export async function processAssistantTurn(
     targetRoute: finalAction.route,
     targetUrl: finalAction.targetUrl,
     followUpSuggestions: (aiData.followUpSuggestions ?? []).slice(0, 3),
+    shouldSpeak,
+    model: usedModel,
+  };
+}
+
+const rawGeminiVisionSchema = z.object({
+  description: z.string().min(1).max(900),
+  observation: z.string().min(1).max(600),
+  interpretationNote: z.string().max(400).default('Visual AI interpretation is approximate.'),
+  safetyNotice: z.string().max(400).optional(),
+  confidenceLevel: z.enum(['HIGH', 'MEDIUM', 'UNCERTAIN']).catch('UNCERTAIN'),
+});
+
+async function defaultGeminiVisionInvoker(params: {
+  model: string;
+  systemInstruction: string;
+  prompt: string;
+  imageBase64: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  abortSignal: AbortSignal;
+}): Promise<{ text: string; usedModel: string }> {
+  const ai = new GoogleGenAI({ apiKey: env.geminiApiKey });
+  const candidateModels = getCandidateModels(params.model);
+  let lastErr: unknown = null;
+
+  for (const modelName of candidateModels) {
+    try {
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: params.prompt },
+              {
+                inlineData: {
+                  mimeType: params.mimeType,
+                  data: params.imageBase64,
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          systemInstruction: params.systemInstruction,
+          maxOutputTokens: 320,
+          temperature: 0.15,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              description: {
+                type: Type.STRING,
+                description: 'Short clear description suitable for accessibility display or TTS.',
+              },
+              observation: {
+                type: Type.STRING,
+                description:
+                  'Strictly visible physical objects, spatial layout, or hand/body movements without guessing intent.',
+              },
+              interpretationNote: {
+                type: Type.STRING,
+                description:
+                  'Honest statement distinguishing what is directly observed vs uncertain.',
+              },
+              safetyNotice: {
+                type: Type.STRING,
+                description: 'Conservative mobility or verification reminder.',
+              },
+              confidenceLevel: {
+                type: Type.STRING,
+                enum: ['HIGH', 'MEDIUM', 'UNCERTAIN'],
+              },
+            },
+            required: ['description', 'observation', 'interpretationNote', 'confidenceLevel'],
+          },
+          abortSignal: params.abortSignal,
+        },
+      });
+
+      const text = response.text;
+      if (!text || !text.trim()) {
+        throw new AssistantServiceError(
+          502,
+          'INVALID_AI_RESPONSE',
+          'Gemini Vision returned an empty scene analysis. Please retry.',
+          true
+        );
+      }
+      return { text, usedModel: modelName };
+    } catch (err) {
+      lastErr = err;
+      const classified = classifyGeminiUpstreamError(err);
+      if (
+        classified.code === 'INVALID_API_KEY' ||
+        classified.code === 'AUTHENTICATION_FAILURE' ||
+        classified.code === 'MISSING_API_KEY'
+      ) {
+        throw classified;
+      }
+      if (
+        (classified.code === 'MODEL_UNAVAILABLE' ||
+          classified.code === 'SERVER_ERROR' ||
+          classified.code === 'QUOTA_EXCEEDED') &&
+        modelName !== candidateModels[candidateModels.length - 1]
+      ) {
+        continue;
+      }
+      throw classified;
+    }
+  }
+  throw classifyGeminiUpstreamError(lastErr);
+}
+
+export async function analyzeSceneWithGemini(
+  input: VisionAnalysisInput,
+  invoker: GeminiVisionInvoker = defaultGeminiVisionInvoker
+): Promise<VisionAnalysisResponse> {
+  if (!env.geminiApiKey) {
+    throw new AssistantServiceError(
+      503,
+      'MISSING_API_KEY',
+      'Gemini Vision requires GEMINI_API_KEY in the backend environment variables.',
+      false
+    );
+  }
+
+  const config = buildServerAccessibilityConfig(input.user.preferences);
+
+  let modeInstructions = '';
+  if (input.mode === 'OBSTACLE_SCENE') {
+    modeInstructions = [
+      'TASK: Describe this camera frame concisely for a blind or low-vision traveler.',
+      'Focus on doorways, stairs, curbs, poles, chairs, tables, walls, bicycles, cars, crossings, and people (left, ahead, right).',
+      'CRITICAL SAFETY RULES:',
+      '- NEVER claim exact metric distances (no "2 meters away") from a single RGB image; use spatial cues ("ahead", "on your left", "close in frame").',
+      '- NEVER tell the user it is safe to cross a street or road.',
+      '- NEVER tell the user an obstacle is safe to pass unless the scene is clearly unobstructed.',
+      '- If the image is blurry, dark, or unclear, reply: "I cannot confidently identify the objects ahead. Please stop and check with your cane or guide assistance."',
+      input.localDetectionsSummary
+        ? `On-device COCO-SSD context: ${input.localDetectionsSummary}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  } else if (input.mode === 'OTHER_PERSON_ACTION') {
+    modeInstructions = [
+      'TASK: Help a non-speaking user understand what another person in front of the camera is physically doing.',
+      'CRITICAL OBSERVATION vs INTERPRETATION RULES:',
+      '- Describe ONLY directly observable physical actions (e.g., "A person is pointing toward the left", "A person is waving a hand", "A person is holding a phone or paper").',
+      '- NEVER claim to know thoughts, emotions, or guaranteed unspoken meaning.',
+      '- If the gesture or action is unclear or ambiguous, set confidenceLevel="UNCERTAIN" and description="I can see a gesture, but I cannot confidently determine what the person means. Please ask them to communicate another way."',
+    ].join('\n');
+  } else {
+    modeInstructions = [
+      'TASK: Provide brief supplementary visual context for a non-speaking communication camera frame.',
+      input.recognizedGesture
+        ? `Local MediaPipe hand-landmark classifier detected: ${input.recognizedGesture}.`
+        : '',
+      '- Do NOT claim complete ASL or ISL translation.',
+      '- Distinguish clearly between observable hand posture and communication meaning.',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  const cleanBase64 = input.imageBase64.replace(/^data:image\/[a-zA-Z+]+;base64,/, '').trim();
+  if (!cleanBase64 || cleanBase64.length > 2_200_000) {
+    throw new AssistantServiceError(
+      400,
+      'INVALID_AI_RESPONSE',
+      'Image payload was empty or exceeded the 1.5 MB compressed limit.',
+      false
+    );
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 18_000);
+
+  let rawText: string;
+  let usedModel = env.geminiModel;
+  try {
+    const res = await invoker({
+      model: env.geminiModel,
+      systemInstruction: modeInstructions,
+      prompt:
+        input.mode === 'OTHER_PERSON_ACTION'
+          ? 'Describe only what is clearly visible in this frame, separating observation from interpretation.'
+          : 'Analyze this camera frame conservatively for travel safety and accessibility.',
+      imageBase64: cleanBase64,
+      mimeType: input.mimeType,
+      abortSignal: controller.signal,
+    });
+    if (typeof res === 'string') {
+      rawText = res;
+    } else {
+      rawText = res.text;
+      usedModel = res.usedModel || env.geminiModel;
+    }
+  } catch (err) {
+    throw classifyGeminiUpstreamError(err);
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  const cleaned = rawText
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    throw new AssistantServiceError(
+      502,
+      'INVALID_AI_RESPONSE',
+      'Gemini Vision returned an unexpected format. Please retry.',
+      true
+    );
+  }
+
+  const valid = rawGeminiVisionSchema.safeParse(parsed);
+  if (!valid.success) {
+    throw new AssistantServiceError(
+      502,
+      'INVALID_AI_RESPONSE',
+      'Gemini Vision response failed validation. Please retry.',
+      true
+    );
+  }
+
+  const defaultSafety =
+    input.mode === 'OTHER_PERSON_ACTION'
+      ? 'Visual AI describes observable actions only; confirm meaning directly.'
+      : 'Camera AI is supplementary only — never rely on it to cross roads or replace a white cane/guide dog.';
+
+  const shouldSpeak =
+    config.capabilities.spokenAlerts !== 'disabled' &&
+    !config.activeDisabilities.includes('DEAF') &&
+    input.mode === 'OBSTACLE_SCENE' &&
+    (input.user.preferences.voiceInstructions || config.activeDisabilities.includes('BLIND'));
+
+  return {
+    description: valid.data.description.trim(),
+    observation: valid.data.observation.trim(),
+    interpretationNote: valid.data.interpretationNote.trim(),
+    safetyNotice: valid.data.safetyNotice?.trim() || defaultSafety,
+    confidenceLevel: valid.data.confidenceLevel,
     shouldSpeak,
     model: usedModel,
   };

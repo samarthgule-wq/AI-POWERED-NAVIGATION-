@@ -2,61 +2,61 @@
 @import "leaflet/dist/leaflet.css";
 
 :root {
-  --brand-navy: #101b3d;
-  --brand-blue: #3867ff;
-  --brand-purple: #8057f5;
-  --brand-cyan: #25c9e8;
-  --brand-teal: #12bfa5;
-  --brand-orange: #ff9b54;
-  --brand-lavender: #f1edff;
+  --brand-navy: #0f172a;
+  --brand-blue: #1d4ed8;
+  --brand-purple: #1e40af;
+  --brand-cyan: #0284c7;
+  --brand-teal: #0f766e;
+  --brand-orange: #b45309;
+  --brand-lavender: #eff6ff;
 
-  --bg-page: #f6f8ff;
+  --bg-page: #f8fafc;
   --bg-surface: #ffffff;
-  --bg-elevated: #eef2ff;
-  --bg-glass: rgba(255, 255, 255, 0.78);
-  --bg-navy: #101b3d;
-  --bg-navy-soft: #172554;
+  --bg-elevated: #f1f5f9;
+  --bg-glass: rgba(255, 255, 255, 0.92);
+  --bg-navy: #0f172a;
+  --bg-navy-soft: #1e293b;
 
-  --text-primary: #101b3d;
+  --text-primary: #0f172a;
   --text-secondary: #475569;
-  --border-subtle: #dce3f8;
-  --border-glow: rgba(56, 103, 255, 0.28);
+  --border-subtle: #e2e8f0;
+  --border-glow: rgba(29, 78, 216, 0.25);
 
-  --accent-primary: #3867ff;
-  --accent-hover: #2952e3;
-  --accent-soft: #f1edff;
-  --focus-ring: #3867ff;
+  --accent-primary: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-soft: #eff6ff;
+  --focus-ring: #1d4ed8;
   --danger: #dc2626;
-  --warning: #d97706;
-  --success: #0d9488;
+  --warning: #b45309;
+  --success: #0f766e;
 
-  --shadow-card: 0 8px 28px -8px rgba(16, 27, 61, 0.08), 0 2px 8px -2px rgba(56, 103, 255, 0.06);
-  --shadow-elevated: 0 16px 40px -12px rgba(16, 27, 61, 0.14), 0 4px 14px -4px rgba(128, 87, 245, 0.12);
+  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-elevated: 0 4px 12px -2px rgba(15, 23, 42, 0.08), 0 2px 4px -2px rgba(15, 23, 42, 0.04);
 }
 
 [data-theme="dark"] {
-  --bg-page: #070d20;
-  --bg-surface: #0f1936;
-  --bg-elevated: #17244a;
-  --bg-glass: rgba(15, 25, 54, 0.82);
-  --bg-navy: #070d20;
-  --bg-navy-soft: #101b3d;
+  --bg-page: #0b0f17;
+  --bg-surface: #111827;
+  --bg-elevated: #1e293b;
+  --bg-glass: rgba(17, 24, 39, 0.92);
+  --bg-navy: #0b0f17;
+  --bg-navy-soft: #111827;
 
-  --text-primary: #f8faff;
-  --text-secondary: #cbd5e1;
-  --border-subtle: #243566;
-  --border-glow: rgba(37, 201, 232, 0.35);
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --border-subtle: #1f2937;
+  --border-glow: rgba(59, 130, 246, 0.3);
 
-  --accent-primary: #4f7cff;
-  --accent-hover: #6c93ff;
-  --accent-soft: #1b2a57;
-  --focus-ring: #25c9e8;
+  --accent-primary: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-soft: #1e293b;
+  --focus-ring: #38bdf8;
   --danger: #ef4444;
-  --warning: #ff9b54;
-  --success: #12bfa5;
+  --warning: #f59e0b;
+  --success: #14b8a6;
 
-  --shadow-card: 0 10px 30px -10px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(56, 103, 255, 0.12);
-  --shadow-elevated: 0 20px 44px -12px rgba(0, 0, 0, 0.7), 0 0 24px -6px rgba(56, 103, 255, 0.22);
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-elevated: 0 6px 16px -4px rgba(0, 0, 0, 0.5);
 }
 
 [data-contrast="high"] {
@@ -157,29 +157,19 @@ h4,
 }
 
 .brand-gradient-bg {
-  background: linear-gradient(135deg, #3867ff 0%, #8057f5 55%, #25c9e8 100%);
+  background-color: #1d4ed8;
 }
 
 .brand-gradient-text {
-  background: linear-gradient(135deg, #3867ff 0%, #8057f5 50%, #25c9e8 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: #1d4ed8;
 }
 
 .hero-mesh-bg {
-  background:
-    radial-gradient(circle at 15% 20%, rgba(56, 103, 255, 0.34) 0%, transparent 45%),
-    radial-gradient(circle at 85% 25%, rgba(128, 87, 245, 0.32) 0%, transparent 45%),
-    radial-gradient(circle at 60% 85%, rgba(37, 201, 232, 0.22) 0%, transparent 45%),
-    linear-gradient(160deg, #0b132e 0%, #101b3d 52%, #172554 100%);
+  background-color: #0f172a;
 }
 
 .page-mesh-tint {
-  background-image:
-    radial-gradient(at 0% 0%, rgba(56, 103, 255, 0.08) 0px, transparent 45%),
-    radial-gradient(at 100% 0%, rgba(128, 87, 245, 0.08) 0px, transparent 45%),
-    radial-gradient(at 80% 100%, rgba(37, 201, 232, 0.06) 0px, transparent 40%);
+  background-color: var(--bg-page);
 }
 
 /* Purposeful Keyframe Animations */

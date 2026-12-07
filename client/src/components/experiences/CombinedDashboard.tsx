@@ -23,13 +23,13 @@ export function CombinedDashboard() {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-3xl border border-[#8057F5]/35 bg-gradient-to-r from-[#3867FF]/10 via-[#8057F5]/10 to-[#25C9E8]/10 p-5 flex flex-wrap items-center justify-between gap-4">
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">
         <div className="flex items-center gap-3.5">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#3867FF] to-[#8057F5] text-white shadow-md">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#1D4ED8] text-white">
             <Layers className="h-6 w-6" aria-hidden="true" />
           </div>
           <div>
-            <p className="text-xs font-extrabold uppercase tracking-wider text-[#8057F5]">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#1D4ED8] dark:text-blue-400">
               Multi-Accessibility Combined Workspace
             </p>
             <h2 className="text-lg font-extrabold">
@@ -44,10 +44,10 @@ export function CombinedDashboard() {
             role="tab"
             aria-selected={focusedTab === 'ALL'}
             onClick={() => setFocusedTab('ALL')}
-            className={`min-h-[42px] rounded-xl px-4 py-1.5 text-sm font-bold cursor-pointer transition-all ${
+            className={`min-h-[42px] rounded-xl px-4 py-1.5 text-sm font-bold cursor-pointer transition-colors ${
               focusedTab === 'ALL'
-                ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white shadow-sm'
-                : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[#3867FF]/50'
+                ? 'bg-[#1D4ED8] text-white'
+                : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[#1D4ED8]/50'
             }`}
           >
             Unified View
@@ -61,10 +61,10 @@ export function CombinedDashboard() {
                 role="tab"
                 aria-selected={focusedTab === tab.id}
                 onClick={() => setFocusedTab(tab.id)}
-                className={`min-h-[42px] inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-sm font-bold cursor-pointer transition-all ${
+                className={`min-h-[42px] inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-sm font-bold cursor-pointer transition-colors ${
                   focusedTab === tab.id
-                    ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white shadow-sm'
-                    : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[#3867FF]/50'
+                    ? 'bg-[#1D4ED8] text-white'
+                    : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[#1D4ED8]/50'
                 }`}
               >
                 <Icon className="h-4 w-4" aria-hidden="true" />

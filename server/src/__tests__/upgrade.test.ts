@@ -20,6 +20,7 @@ const { searchPlaces, reverseGeocodeCoords, clearGeocodingCaches } = await impor
 );
 const {
   processAssistantTurn,
+  analyzeSceneWithGemini,
   AssistantServiceError,
   verifyGeminiHealth,
   clearGeminiHealthCache,
@@ -496,4 +497,227 @@ test('Route scoring does not present unverified pedestrian route as verified whe
 
   const unauthFb = await requestApp(app, 'GET', '/api/feedback');
   assert.equal(unauthFb.status, 401);
+});
+
+test('Gemini Vision endpoint validates auth & consent, analyzes Blind & Non-Speaking scenes safely, and persists assistantPreferences across login/logout', async () => {
+  // Unauthenticated vision request blocked with 401
+  assert.equal(
+    (
+      await requestApp(app, 'POST', '/api/assistant/vision', {
+        body: {
+          imageBase64: 'A'.repeat(64),
+          mimeType: 'image/jpeg',
+          mode: 'OBSTACLE_SCENE',
+          userConsentConfirmed: true,
+        },
+      })
+    ).status,
+    401
+  );
+
+  const loginRes = await requestApp(app, 'POST', '/api/auth/login', {
+    body: { email: 'alex@naviguide.ai', password: 'DemoPass123!' },
+  });
+  assert.equal(loginRes.status, 200);
+  const { token, user } = loginRes.json<{
+    token: string;
+    user: import('../types/domain.js').PublicUser;
+  }>();
+
+  // Missing explicit consent rejected cleanly with 400
+  const noConsentRes = await requestApp(app, 'POST', '/api/assistant/vision', {
+    headers: { authorization: `Bearer ${token}` },
+    body: {
+      imageBase64: 'A'.repeat(64),
+      mimeType: 'image/jpeg',
+      mode: 'OBSTACLE_SCENE',
+      userConsentConfirmed: false,
+    },
+  });
+  assert.equal(noConsentRes.status, 400);
+
+  // analyzeSceneWithGemini rejects cleanly when GEMINI_API_KEY missing
+  const prevKey = env.geminiApiKey;
+  env.geminiApiKey = '';
+  await assert.rejects(
+    () =>
+      analyzeSceneWithGemini({
+        imageBase64: 'A'.repeat(64),
+        mimeType: 'image/jpeg',
+        mode: 'OBSTACLE_SCENE',
+        user,
+      }),
+    (err: unknown) => err instanceof AssistantServiceError && err.code === 'MISSING_API_KEY'
+  );
+
+  // analyzeSceneWithGemini Blind obstacle scene & Non-Speaking observation separation
+  env.geminiApiKey = 'fake-vision-test-key';
+  try {
+    const blindVision = await analyzeSceneWithGemini(
+      {
+        imageBase64: 'A'.repeat(64),
+        mimeType: 'image/jpeg',
+        mode: 'OBSTACLE_SCENE',
+        user: {
+          ...user,
+          preferences: { ...user.preferences, modes: ['BLIND'], voiceInstructions: true },
+        },
+      },
+      async () =>
+        JSON.stringify({
+          description: 'I can see a person in front of you and a doorway on your left.',
+          observation: 'Standing person in center foreground; open doorway along left wall.',
+          interpretationNote: 'Relative spatial cues only; exact distance not measured.',
+          confidenceLevel: 'HIGH',
+        })
+    );
+    assert.equal(blindVision.shouldSpeak, true);
+    assert.equal(blindVision.confidenceLevel, 'HIGH');
+    assert.ok(blindVision.safetyNotice.length > 10);
+
+    const otherPerson = await analyzeSceneWithGemini(
+      {
+        imageBase64: 'A'.repeat(64),
+        mimeType: 'image/jpeg',
+        mode: 'OTHER_PERSON_ACTION',
+        user: {
+          ...user,
+          preferences: { ...user.preferences, modes: ['NON_SPEAKING'] },
+        },
+      },
+      async () =>
+        JSON.stringify({
+          description: 'I can see a gesture, but I cannot confidently determine what the person means. Please ask them to communicate another way.',
+          observation: 'A person is raising one hand toward the left.',
+          interpretationNote: 'Observable motion only; intent uncertain.',
+          confidenceLevel: 'UNCERTAIN',
+        })
+    );
+    assert.equal(otherPerson.shouldSpeak, false);
+    assert.equal(otherPerson.confidenceLevel, 'UNCERTAIN');
+  } finally {
+    env.geminiApiKey = prevKey;
+  }
+
+  // Persist assistantPreferences (naviEnabled=false, wakeWordEnabled=false, speechSpeed=1.25, allowGeminiVision=true) and verify across re-login
+  const updatePrefsRes = await requestApp(app, 'PUT', '/api/auth/preferences', {
+    headers: { authorization: `Bearer ${token}` },
+    body: {
+      assistantPreferences: {
+        naviEnabled: false,
+        wakeWordEnabled: false,
+        voiceLanguage: 'en-GB',
+        speechSpeed: 1.25,
+        allowGeminiVision: true,
+      },
+    },
+  });
+  assert.equal(updatePrefsRes.status, 200);
+
+  const reloginRes = await requestApp(app, 'POST', '/api/auth/login', {
+    body: { email: 'alex@naviguide.ai', password: 'DemoPass123!' },
+  });
+  const reloginUser = reloginRes.json<{ user: import('../types/domain.js').PublicUser }>().user;
+  assert.equal(reloginUser.preferences.assistantPreferences?.naviEnabled, false);
+  assert.equal(reloginUser.preferences.assistantPreferences?.wakeWordEnabled, false);
+  assert.equal(reloginUser.preferences.assistantPreferences?.voiceLanguage, 'en-GB');
+  assert.equal(reloginUser.preferences.assistantPreferences?.speechSpeed, 1.25);
+  assert.equal(reloginUser.preferences.assistantPreferences?.allowGeminiVision, true);
+});
+
+test('Python Vision bridge validates authentication, reports status cleanly, and proxies obstacle & hand responses', async () => {
+  const { checkPythonVisionHealth, analyzePythonObstacles, analyzePythonHands } = await import(
+    '../services/pythonVisionClient.js'
+  );
+
+  // Public status endpoint works cleanly even when local Python server isn't started
+  const pyStatusRes = await requestApp(app, 'GET', '/api/vision/python-status');
+  assert.equal(pyStatusRes.status, 200);
+  assert.equal(pyStatusRes.json<{ engine: string }>().engine, 'python-opencv-mediapipe');
+
+  // Protected frame analysis routes enforce authentication
+  assert.equal(
+    (
+      await requestApp(app, 'POST', '/api/vision/python-obstacles', {
+        body: { imageBase64: 'A'.repeat(64) },
+      })
+    ).status,
+    401
+  );
+  assert.equal(
+    (
+      await requestApp(app, 'POST', '/api/vision/python-hands', {
+        body: { imageBase64: 'A'.repeat(64) },
+      })
+    ).status,
+    401
+  );
+
+  // Client helper verifies real JSON forwarding cleanly
+  const mockStatus = await checkPythonVisionHealth(async () =>
+    new Response(
+      JSON.stringify({
+        status: 'ok',
+        engine: 'python-opencv-mediapipe',
+        opencvVersion: '5.1.0',
+        mediapipeVersion: '1.3.0',
+        models: { objectDetectorReady: true, handLandmarkerReady: true },
+      }),
+      { status: 200 }
+    )
+  );
+  assert.equal(mockStatus.available, true);
+  assert.equal(mockStatus.opencvVersion, '5.1.0');
+
+  const obsRes = await analyzePythonObstacles(
+    { imageBase64: 'A'.repeat(64), specializedScan: true },
+    async () =>
+      new Response(
+        JSON.stringify({
+          width: 640,
+          height: 360,
+          brightness: 120.5,
+          sharpness: 185.0,
+          lowQualityWarning: null,
+          detections: [
+            {
+              id: 'py-1',
+              label: 'person',
+              confidence: 0.91,
+              bbox: [240, 60, 140, 260],
+              position: 'CENTER',
+              severity: 'MEDIUM',
+              alertMessage: 'Person detected ahead.',
+              source: 'PYTHON_MEDIAPIPE',
+            },
+          ],
+          processingMs: 14.2,
+          engine: 'python-opencv-mediapipe',
+        }),
+        { status: 200 }
+      )
+  );
+  assert.equal(obsRes.detections[0].label, 'person');
+  assert.equal(obsRes.detections[0].source, 'PYTHON_MEDIAPIPE');
+
+  const handRes = await analyzePythonHands(
+    { imageBase64: 'A'.repeat(64), motionSpanX: 0 },
+    async () =>
+      new Response(
+        JSON.stringify({
+          handDetected: true,
+          landmarks: [{ x: 0.5, y: 0.8 }],
+          gesture: 'Stop',
+          phrase: 'Stop',
+          confidence: 0.9,
+          uncertain: false,
+          details: 'Python CV: Steady open palm detected.',
+          processingMs: 11.4,
+          engine: 'python-opencv-mediapipe',
+        }),
+        { status: 200 }
+      )
+  );
+  assert.equal(handRes.gesture, 'Stop');
+  assert.equal(handRes.handDetected, true);
 });

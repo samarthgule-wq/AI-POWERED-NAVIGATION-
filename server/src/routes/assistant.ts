@@ -6,6 +6,7 @@ import { HttpError } from '../middleware/errorHandler.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
 import {
   AssistantServiceError,
+  analyzeSceneWithGemini,
   processAssistantTurn,
   verifyGeminiHealth,
 } from '../services/geminiAssistant.js';
@@ -20,6 +21,28 @@ const assistantLimiter = createRateLimiter({
   keyByUser: true,
   message:
     'NAVI request limit reached for this minute. Please pause briefly and try again.',
+});
+
+const visionLimiter = createRateLimiter({
+  name: 'assistant-vision',
+  windowMs: 60_000,
+  maxRequests: 12,
+  keyByUser: true,
+  message:
+    'Gemini Vision sampling rate limit reached. Local camera detection continues to run offline.',
+});
+
+const visionSchema = z.object({
+  imageBase64: z.string().min(32).max(2_200_000),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']).default('image/jpeg'),
+  mode: z.enum(['OBSTACLE_SCENE', 'OTHER_PERSON_ACTION', 'GESTURE_CONTEXT']),
+  userConsentConfirmed: z.literal(true, {
+    errorMap: () => ({
+      message: 'Explicit user consent is required before sending camera frames to Gemini Vision.',
+    }),
+  }),
+  localDetectionsSummary: z.string().max(500).optional(),
+  recognizedGesture: z.string().max(120).optional(),
 });
 
 const chatSchema = z.object({
@@ -115,6 +138,45 @@ router.post(
       if (err instanceof AssistantServiceError) {
         console.warn(
           `[NAVI Assistant Error] code=${err.code} status=${err.statusCode} userId=${req.auth?.userId ?? 'unknown'}`
+        );
+        res.status(err.statusCode).json({
+          error: err.message,
+          code: err.code,
+          retryable: err.retryable,
+        });
+        return;
+      }
+      next(err);
+    }
+  }
+);
+
+router.post(
+  '/vision',
+  visionLimiter,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const data = visionSchema.parse(req.body);
+      const db = getDb();
+      const user = await db.getUserById(req.auth!.userId);
+      if (!user) {
+        throw new HttpError(404, 'User account not found.');
+      }
+
+      const result = await analyzeSceneWithGemini({
+        imageBase64: data.imageBase64,
+        mimeType: data.mimeType,
+        mode: data.mode,
+        user,
+        localDetectionsSummary: data.localDetectionsSummary,
+        recognizedGesture: data.recognizedGesture,
+      });
+
+      res.json(result);
+    } catch (err) {
+      if (err instanceof AssistantServiceError) {
+        console.warn(
+          `[NAVI Vision Error] code=${err.code} status=${err.statusCode} userId=${req.auth?.userId ?? 'unknown'}`
         );
         res.status(err.statusCode).json({
           error: err.message,

@@ -76,6 +76,9 @@ export const env = {
   geminiApiKey: rawGeminiKey,
   geminiModel: safeGeminiModel,
   geminiModelMisconfigured,
+  pythonVisionUrl:
+    cleanEnvValue(process.env.PYTHON_VISION_URL) ||
+    (nodeEnv !== 'production' ? 'http://127.0.0.1:8001' : ''),
 };
 
 if (!env.jwtSecret || env.jwtSecret.length < 16) {

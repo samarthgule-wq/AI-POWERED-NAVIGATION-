@@ -484,7 +484,7 @@ export function LiveNavigationPage() {
             <div className="space-y-1.5">
               <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#25C9E8] via-[#3867FF] to-[#12BFA5] transition-all duration-300"
+                  className="h-full rounded-full bg-[#1D4ED8] transition-all duration-300"
                   style={{
                     width: `${Math.round(((stepIndex + 1) / session.route.steps.length) * 100)}%`,
                   }}
@@ -513,8 +513,8 @@ export function LiveNavigationPage() {
                 <div
                   className={`flex shrink-0 items-center justify-center rounded-2xl shadow-lg ${
                     config.isDeaf
-                      ? 'h-24 w-24 bg-gradient-to-br from-[#FF9B54] to-[#f59e0b] text-slate-950'
-                      : 'h-16 w-16 brand-gradient-bg text-white'
+                      ? 'h-24 w-24 bg-amber-500 border border-amber-600 text-slate-950'
+                      : 'h-16 w-16 bg-[#1D4ED8] text-white'
                   }`}
                   aria-hidden="true"
                 >

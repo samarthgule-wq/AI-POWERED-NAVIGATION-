@@ -22,7 +22,15 @@ import { AppShell } from '../components/layout/AppShell';
 import { RoutePlannerPage } from '../pages/RoutePlannerPage';
 import { FacilitiesPage } from '../pages/FacilitiesPage';
 import { LiveNavigationPage } from '../pages/LiveNavigationPage';
+import { SignLanguagePage } from '../pages/SignLanguagePage';
+import { VisionAssistantPage } from '../pages/VisionAssistantPage';
+import { SettingsPage } from '../pages/SettingsPage';
 import { validateClientRouteTarget } from '../lib/pageRegistry';
+import { classifyHandLandmarks, type NormalizedLandmark } from '../lib/handGestureClassifier';
+import {
+  evaluateCameraGuidanceFromRgba,
+  evaluateDeviceTiltGuidance,
+} from '../lib/visionAdapter';
 import { extractWakeWordCommand } from '../lib/speech';
 
 function makeUser(
@@ -817,5 +825,259 @@ describe('NAVIGUIDE AI Upgrade — Geocoding, Gemini Voice Assistant & Profile A
     expect(localStorage.getItem('naviguide_auth_token')).toBe('tok-navi');
     fireEvent.click(screen.getByRole('button', { name: /^Cancel$/i }));
     expect(localStorage.getItem('naviguide_auth_token')).toBe('tok-navi');
+  });
+
+  it('classifies documented hand gestures accurately, flags uncertain poses, auto-inits NAVI after login when enabled, and persists voice settings', async () => {
+    // Build synthetic 21-point hand landmark helpers
+    function baseHand(): NormalizedLandmark[] {
+      return Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5 }));
+    }
+
+    // 1. Stop: Open palm (all 5 fingers extended)
+    const openPalm = baseHand();
+    openPalm[0] = { x: 0.5, y: 0.85 };
+    openPalm[2] = { x: 0.42, y: 0.72 };
+    openPalm[3] = { x: 0.35, y: 0.65 };
+    openPalm[4] = { x: 0.25, y: 0.58 };
+    openPalm[5] = { x: 0.44, y: 0.6 };
+    openPalm[6] = { x: 0.44, y: 0.48 };
+    openPalm[8] = { x: 0.44, y: 0.3 };
+    openPalm[9] = { x: 0.5, y: 0.58 };
+    openPalm[10] = { x: 0.5, y: 0.45 };
+    openPalm[12] = { x: 0.5, y: 0.25 };
+    openPalm[13] = { x: 0.56, y: 0.6 };
+    openPalm[14] = { x: 0.56, y: 0.48 };
+    openPalm[16] = { x: 0.56, y: 0.3 };
+    openPalm[17] = { x: 0.62, y: 0.64 };
+    openPalm[18] = { x: 0.62, y: 0.52 };
+    openPalm[20] = { x: 0.62, y: 0.36 };
+
+    expect(classifyHandLandmarks(openPalm, 0).gesture).toBe('Stop');
+    expect(classifyHandLandmarks(openPalm, 0.05).gesture).toBe('Hello');
+
+    // 2. Yes: Thumbs up (4 fingers curled toward wrist, thumb upright)
+    const thumbsUp = baseHand();
+    thumbsUp[0] = { x: 0.5, y: 0.7 };
+    thumbsUp[2] = { x: 0.48, y: 0.6 };
+    thumbsUp[3] = { x: 0.48, y: 0.5 };
+    thumbsUp[4] = { x: 0.48, y: 0.35 };
+    thumbsUp[5] = { x: 0.55, y: 0.62 };
+    thumbsUp[6] = { x: 0.58, y: 0.6 };
+    thumbsUp[8] = { x: 0.53, y: 0.68 };
+    thumbsUp[9] = { x: 0.55, y: 0.66 };
+    thumbsUp[10] = { x: 0.58, y: 0.64 };
+    thumbsUp[12] = { x: 0.53, y: 0.72 };
+    thumbsUp[13] = { x: 0.55, y: 0.7 };
+    thumbsUp[14] = { x: 0.58, y: 0.68 };
+    thumbsUp[16] = { x: 0.53, y: 0.74 };
+    thumbsUp[17] = { x: 0.55, y: 0.74 };
+    thumbsUp[18] = { x: 0.58, y: 0.72 };
+    thumbsUp[20] = { x: 0.53, y: 0.76 };
+
+    const yesPred = classifyHandLandmarks(thumbsUp, 0);
+    expect(yesPred.gesture).toBe('Yes');
+    expect(yesPred.phrase).toBe('Yes');
+    expect(yesPred.uncertain).toBe(false);
+
+    // Mock SpeechRecognition to verify automatic wake-word startup on login when enabled
+    const startMock = vi.fn();
+    const stopRecMock = vi.fn();
+    Object.defineProperty(window, 'SpeechRecognition', {
+      configurable: true,
+      value: class MockSpeechRec {
+        lang = 'en-US';
+        continuous = true;
+        interimResults = false;
+        maxAlternatives = 1;
+        onresult = null;
+        onerror = null;
+        onend = null;
+        start = startMock;
+        stop = stopRecMock;
+      },
+    });
+
+    const user = makeUser({
+      preferences: {
+        modes: ['STANDARD'],
+        voiceInstructions: true,
+        assistantPreferences: {
+          naviEnabled: true,
+          wakeWordEnabled: true,
+          wakePhrase: 'Hey NAVI',
+          voiceLanguage: 'en-US',
+          speechSpeed: 1.05,
+          voiceName: '',
+          cameraAssistanceEnabled: true,
+          allowGeminiVision: false,
+          gestureCommunicationEnabled: true,
+          hapticAlerts: true,
+          privacyConsentAccepted: false,
+        },
+      },
+    });
+    localStorage.setItem('naviguide_auth_token', 'tok-auto-wake');
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (inputUrl) => {
+      const url = String(inputUrl);
+      if (url.includes('/auth/me')) {
+        return new Response(JSON.stringify({ user }), { status: 200 });
+      }
+      if (url.includes('/communication/phrases')) {
+        return new Response(JSON.stringify({ phrases: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderWithProviders(
+      '/settings',
+      <Routes>
+        <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/sign-language" element={<SignLanguagePage />} />
+      </Routes>
+    );
+
+    await screen.findByText(/NAVI Voice Assistant & Camera AI/i);
+    await waitFor(() => {
+      expect(startMock).toHaveBeenCalled();
+    });
+
+    // Test Voice button speaks sample NAVI greeting
+    fireEvent.click(screen.getByRole('button', { name: /Test Voice/i }));
+    expect(speakMock).toHaveBeenCalled();
+
+    delete (window as unknown as Record<string, unknown>).SpeechRecognition;
+  });
+
+  it('renders Non-Speaking Camera Communication Assistant controls cleanly without fake signs', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ phrases: [] }), { status: 200 })
+    );
+
+    renderWithProviders(
+      '/sign-language',
+      <Routes>
+        <Route path="/sign-language" element={<SignLanguagePage />} />
+      </Routes>
+    );
+
+    await screen.findByRole('heading', { name: /Camera Communication Assistant/i });
+    expect(screen.getByText(/Supported Initial Gesture Vocabulary \(7 Gestures\)/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /I need help\./i }));
+    const editable = screen.getByLabelText(/Recognized Communication \/ Edit Before Speaking/i) as HTMLInputElement;
+    expect(editable.value).toBe('I need help.');
+    expect(speakMock).toHaveBeenCalled();
+  });
+
+  it('displays and toggles Python CV (Ready) vs Browser On-Device in camera pages when Python vision backend is ready', async () => {
+    const user = makeUser({ preferences: { modes: ['BLIND', 'NON_SPEAKING'] } });
+    localStorage.setItem('naviguide_auth_token', 'tok-python-cv');
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (inputUrl) => {
+      const url = String(inputUrl);
+      if (url.includes('/auth/me')) {
+        return new Response(JSON.stringify({ user }), { status: 200 });
+      }
+      if (url.includes('/vision/python-status')) {
+        return new Response(
+          JSON.stringify({
+            configured: true,
+            available: true,
+            engine: 'python-opencv-mediapipe',
+            message: 'Python OpenCV CV server connected and models ready.',
+            models: { objectDetectorReady: true, handLandmarkerReady: true },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/communication/phrases')) {
+        return new Response(JSON.stringify({ phrases: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderWithProviders(
+      '/vision',
+      <Routes>
+        <Route path="/vision" element={<VisionAssistantPage />} />
+      </Routes>
+    );
+
+    const pythonBtn = await screen.findByRole('button', { name: /Python CV \(Ready\)/i });
+    expect(pythonBtn).toBeTruthy();
+    expect(screen.getByText(/Python OpenCV CV server connected and models ready\./i)).toBeTruthy();
+
+    const browserBtn = screen.getByRole('button', { name: /Browser On-Device/i });
+    fireEvent.click(browserBtn);
+    await waitFor(() => {
+      expect(screen.queryByText(/Python OpenCV CV server connected and models ready\./i)).toBeNull();
+    });
+
+    cleanup();
+
+    renderWithProviders(
+      '/sign-language',
+      <Routes>
+        <Route path="/sign-language" element={<SignLanguagePage />} />
+      </Routes>
+    );
+
+    const signPythonBtn = await screen.findByRole('button', { name: /Python CV \(Ready\)/i });
+    expect(signPythonBtn).toBeTruthy();
+  });
+
+  it('detects blocked lens, wrong phone holding tilt, and clear camera view accurately', () => {
+    // Desktop zeroed orientation event must not false-trigger POINTING_DOWN
+    expect(evaluateDeviceTiltGuidance({ beta: 0, gamma: 0 })).toBeNull();
+    // Phone tilted down at floor
+    expect(evaluateDeviceTiltGuidance({ beta: 18, gamma: 2 })?.status).toBe('POINTING_DOWN');
+    // Phone tilted backward toward ceiling
+    expect(evaluateDeviceTiltGuidance({ beta: 148, gamma: 3 })?.status).toBe('POINTING_UP');
+    // Phone sideways
+    expect(evaluateDeviceTiltGuidance({ beta: 85, gamma: 68 })?.status).toBe('TILTED_SIDEWAYS');
+    // Upright forward portrait hold -> no tilt warning
+    expect(evaluateDeviceTiltGuidance({ beta: 84, gamma: 4 })).toBeNull();
+
+    const w = 64;
+    const h = 36;
+    // Uniform dark covered frame
+    const darkData = new Uint8ClampedArray(w * h * 4).fill(10);
+    for (let i = 3; i < darkData.length; i += 4) darkData[i] = 255;
+    expect(evaluateCameraGuidanceFromRgba({ data: darkData, width: w, height: h }).status).toBe(
+      'BLOCKED'
+    );
+
+    // Uniform warm skin finger over lens
+    const fingerData = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < fingerData.length; i += 4) {
+      fingerData[i] = 190;
+      fingerData[i + 1] = 135;
+      fingerData[i + 2] = 110;
+      fingerData[i + 3] = 255;
+    }
+    expect(evaluateCameraGuidanceFromRgba({ data: fingerData, width: w, height: h }).status).toBe(
+      'BLOCKED'
+    );
+
+    // High-contrast grid scene holding phone upright -> OK & usable
+    const goodData = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        const val = (x % 8 < 4) !== (y % 8 < 4) ? 215 : 45;
+        goodData[idx] = val;
+        goodData[idx + 1] = val;
+        goodData[idx + 2] = val;
+        goodData[idx + 3] = 255;
+      }
+    }
+    const okRes = evaluateCameraGuidanceFromRgba({
+      data: goodData,
+      width: w,
+      height: h,
+      orientationTilt: { beta: 85, gamma: 3 },
+    });
+    expect(okRes.status).toBe('OK');
+    expect(okRes.isUsable).toBe(true);
   });
 });

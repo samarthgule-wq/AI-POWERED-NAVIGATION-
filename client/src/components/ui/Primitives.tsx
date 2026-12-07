@@ -15,15 +15,15 @@ export function Button({
 }: ButtonProps) {
   const variants = {
     primary:
-      'bg-gradient-to-r from-[#3867FF] to-[#6B54F7] text-white hover:from-[#2952E3] hover:to-[#5B43EA] shadow-md shadow-[#3867FF]/25 border border-transparent',
+      'bg-[#1D4ED8] text-white hover:bg-[#1E40AF] shadow-xs border border-[#1D4ED8]',
     secondary:
-      'bg-[#101B3D] text-white hover:bg-[#19295B] border border-slate-700/60 shadow-sm',
+      'bg-[#0F172A] text-white hover:bg-[#1E293B] border border-slate-700 shadow-xs',
     accent:
-      'bg-gradient-to-r from-[#12BFA5] to-[#25C9E8] text-[#071326] font-bold hover:brightness-105 shadow-md shadow-[#12BFA5]/20 border border-transparent',
+      'bg-[#0F766E] text-white font-bold hover:bg-[#115E59] shadow-xs border border-[#0F766E]',
     outline:
-      'surface-card hover:border-[#3867FF]/60 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)]',
+      'surface-card hover:border-[#1D4ED8]/55 hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)]',
     danger:
-      'bg-gradient-to-r from-[#DC2626] to-[#E11D48] text-white hover:brightness-110 shadow-md shadow-red-600/20 border border-transparent',
+      'bg-[#DC2626] text-white hover:bg-[#B91C1C] shadow-xs border border-[#DC2626]',
     ghost:
       'bg-transparent text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] border border-transparent',
   };
@@ -214,7 +214,7 @@ export function ToggleSwitch({
         className={clsx(
           'relative inline-flex h-8 w-14 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors duration-200',
           checked
-            ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5]'
+            ? 'bg-[#1D4ED8]'
             : 'bg-slate-400/50 dark:bg-slate-600'
         )}
       >
@@ -264,7 +264,7 @@ export function EmptyState({
     >
       <div
         aria-hidden="true"
-        className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#3867FF]/15 to-[#8057F5]/15 text-[#3867FF]"
+        className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-600/10 text-[#1D4ED8] border border-blue-600/20"
       >
         {renderedIcon}
       </div>

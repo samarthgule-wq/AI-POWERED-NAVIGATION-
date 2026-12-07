@@ -645,6 +645,19 @@ export class SqliteStore {
   }
 
   private mapPreferences(row: Record<string, unknown> | undefined): UserPreferences {
+    const defaultAssistantPrefs = {
+      naviEnabled: true,
+      wakeWordEnabled: true,
+      wakePhrase: 'Hey NAVI',
+      voiceLanguage: 'en-US',
+      speechSpeed: 0.98,
+      voiceName: '',
+      cameraAssistanceEnabled: true,
+      allowGeminiVision: false,
+      gestureCommunicationEnabled: true,
+      hapticAlerts: true,
+      privacyConsentAccepted: false,
+    };
     if (!row) {
       return {
         modes: ['STANDARD'],
@@ -659,6 +672,7 @@ export class SqliteStore {
         avoidSteepSlopes: true,
         preferRampsElevators: true,
         onboardingStatus: 'PENDING',
+        assistantPreferences: defaultAssistantPrefs,
       };
     }
     let details: Record<string, unknown> = {};
@@ -685,6 +699,10 @@ export class SqliteStore {
       preferRampsElevators: Boolean(row.prefer_ramps_elevators),
       onboardingStatus,
       ...(details as Partial<UserPreferences>),
+      assistantPreferences: {
+        ...defaultAssistantPrefs,
+        ...((details as Partial<UserPreferences>).assistantPreferences ?? {}),
+      },
     };
   }
 
@@ -785,6 +803,21 @@ export class SqliteStore {
       speechPreferences: merged.speechPreferences,
       communicationPreferences: merged.communicationPreferences,
       alertSettings: merged.alertSettings,
+      assistantPreferences: {
+        naviEnabled: true,
+        wakeWordEnabled: true,
+        wakePhrase: 'Hey NAVI',
+        voiceLanguage: 'en-US',
+        speechSpeed: 0.98,
+        voiceName: '',
+        cameraAssistanceEnabled: true,
+        allowGeminiVision: false,
+        gestureCommunicationEnabled: true,
+        hapticAlerts: true,
+        privacyConsentAccepted: false,
+        ...existing.preferences.assistantPreferences,
+        ...prefs.assistantPreferences,
+      },
       otherRequirementsNote: merged.otherRequirementsNote,
       activeExperience: merged.activeExperience,
       onboardingStatus: nextOnboardingStatus,

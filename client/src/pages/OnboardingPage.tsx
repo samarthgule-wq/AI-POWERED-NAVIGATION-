@@ -49,8 +49,8 @@ const CORE_CARDS: Array<{
     capabilitySummary:
       'Audio-first guidance, voice destination search, AI obstacle camera, spoken surroundings, screen-reader optimization & vibration alerts.',
     icon: EyeOff,
-    accent: 'border-[#3867FF] bg-[#3867FF]/10 ring-[#3867FF]/35',
-    iconBg: 'bg-gradient-to-br from-[#3867FF] to-[#25C9E8] text-white',
+    accent: 'border-[#1D4ED8] bg-blue-600/8 ring-[#1D4ED8]/30',
+    iconBg: 'bg-[#1D4ED8] text-white',
   },
   {
     id: 'DEAF',
@@ -60,8 +60,8 @@ const CORE_CARDS: Array<{
     capabilitySummary:
       'Visual-first navigation, large directional arrows, prominent visual & vibration alerts, live speech-to-text captions & sign-language tools.',
     icon: EarOff,
-    accent: 'border-[#FF9B54] bg-[#FF9B54]/12 ring-[#FF9B54]/35',
-    iconBg: 'bg-gradient-to-br from-[#FF9B54] to-[#F59E0B] text-white',
+    accent: 'border-amber-600 bg-amber-500/10 ring-amber-500/30',
+    iconBg: 'bg-amber-600 text-white',
   },
   {
     id: 'NON_SPEAKING',
@@ -71,8 +71,8 @@ const CORE_CARDS: Array<{
     capabilitySummary:
       'Communication-first board, text-to-speech, picture AAC cards, customizable quick phrases, AI sentence suggestions & visual navigation.',
     icon: MessageSquare,
-    accent: 'border-[#12BFA5] bg-[#12BFA5]/12 ring-[#12BFA5]/35',
-    iconBg: 'bg-gradient-to-br from-[#12BFA5] to-[#8057F5] text-white',
+    accent: 'border-emerald-600 bg-emerald-500/10 ring-emerald-500/30',
+    iconBg: 'bg-emerald-700 text-white',
   },
 ];
 
@@ -366,7 +366,7 @@ export function OnboardingPage() {
                         </span>
                       </div>
                       {selected && (
-                        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white shadow">
+                        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1D4ED8] text-white shadow-sm">
                           <Check className="h-5 w-5" aria-hidden="true" />
                         </span>
                       )}
@@ -412,7 +412,7 @@ export function OnboardingPage() {
                   </div>
                 </div>
                 {hasOther && (
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#1D4ED8] text-white">
                     <Check className="h-4 w-4" aria-hidden="true" />
                   </span>
                 )}

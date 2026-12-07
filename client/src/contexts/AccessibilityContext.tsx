@@ -52,6 +52,19 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
     audioAlerts: true,
     flashBanner: true,
   },
+  assistantPreferences: {
+    naviEnabled: true,
+    wakeWordEnabled: true,
+    wakePhrase: 'Hey NAVI',
+    voiceLanguage: 'en-US',
+    speechSpeed: 0.98,
+    voiceName: '',
+    cameraAssistanceEnabled: true,
+    allowGeminiVision: false,
+    gestureCommunicationEnabled: true,
+    hapticAlerts: true,
+    privacyConsentAccepted: false,
+  },
   activeExperience: 'AUTO',
 };
 

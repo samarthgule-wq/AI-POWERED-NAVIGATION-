@@ -196,8 +196,8 @@ export function AppShell({
                 'flex items-center gap-3 rounded-xl px-4 text-sm font-semibold transition-all duration-150',
                 config.isBlind ? 'py-3.5 min-h-[50px] text-base' : 'py-2.5 min-h-[44px]',
                 isActive
-                  ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white shadow-md shadow-[#3867FF]/25'
-                  : 'text-slate-200 hover:bg-white/10 hover:text-white',
+                  ? 'bg-[#1D4ED8] text-white'
+                  : 'text-slate-300 hover:bg-slate-800 hover:text-white',
                 highlightedNavRoute === item.to && 'navi-highlight-ring'
               )
             }
@@ -218,7 +218,7 @@ export function AppShell({
 
       {/* Desktop Sidebar */}
       <aside
-        className="hidden lg:flex lg:w-72 lg:flex-col lg:fixed lg:inset-y-0 bg-[#101B3D] text-white border-r border-white/10 shadow-xl"
+        className="hidden lg:flex lg:w-72 lg:flex-col lg:fixed lg:inset-y-0 bg-[#0F172A] text-white border-r border-slate-800"
         aria-label="Primary Navigation"
       >
         <div className="px-5 py-5 border-b border-white/10">
@@ -431,8 +431,8 @@ export function AppShell({
                 className={clsx(
                   'min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] cursor-pointer transition-colors',
                   preferences.highContrast
-                    ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white'
-                    : 'surface-card hover:border-[#3867FF]/50'
+                    ? 'bg-[#1D4ED8] text-white'
+                    : 'surface-card hover:border-[#1D4ED8]/50'
                 )}
               >
                 <Contrast className="h-4 w-4" />
@@ -453,8 +453,8 @@ export function AppShell({
                 className={clsx(
                   'min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] cursor-pointer transition-colors',
                   preferences.largeText
-                    ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white'
-                    : 'surface-card hover:border-[#3867FF]/50'
+                    ? 'bg-[#1D4ED8] text-white'
+                    : 'surface-card hover:border-[#1D4ED8]/50'
                 )}
               >
                 <Type className="h-4 w-4" />
@@ -491,10 +491,10 @@ export function AppShell({
                 'rounded-2xl border-2 p-4 flex flex-wrap items-center justify-between gap-3 shadow-lg',
                 config.isDeaf && preferences.alertSettings?.flashBanner !== false && 'alert-flash-ring',
                 activeVisualAlert.priority === 'CRITICAL' || activeVisualAlert.severity === 'HIGH'
-                  ? 'border-red-500 bg-gradient-to-r from-red-600 to-rose-600 text-white'
+                  ? 'border-red-700 bg-red-600 text-white'
                   : activeVisualAlert.severity === 'MEDIUM'
-                    ? 'border-[#FF9B54] bg-gradient-to-r from-amber-500 to-[#FF9B54] text-slate-950'
-                    : 'border-[#3867FF] bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white'
+                    ? 'border-amber-600 bg-amber-500 text-slate-950'
+                    : 'border-blue-700 bg-[#1D4ED8] text-white'
               )}
             >
               <div className="flex items-start gap-3">

@@ -223,15 +223,15 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
   },
   {
     route: '/sign-language',
-    aliases: ['sign language', 'signs', 'deaf guide', 'speech to text'],
-    title: 'Sign Language Guide',
+    aliases: ['sign language', 'signs', 'deaf guide', 'speech to text', 'communication assistance', 'camera communication', 'gesture communication'],
+    title: 'Camera Communication & Sign Assistant',
     requiresAuth: true,
     description:
-      'Quick visual sign-language reference cards for essential, navigation, and emergency phrases.',
-    howToUse: ['Browse phrase cards by category for Essential, Navigation, and Emergency signs.'],
-    controls: ['Category filters', 'Sign step cards'],
+      'Camera Communication Assistant using MediaPipe 21-point hand landmarks for 7 supported gestures, editable text-to-speech, quick phrases, and illustrated signs.',
+    howToUse: ['Press Start Camera to recognize supported gestures, edit and speak phrases aloud, or tap Quick Communication Phrases.'],
+    controls: ['Start Camera', 'Stop Camera', 'Speak Result', 'Show as Text', 'Describe Action', 'Category filters'],
     sections: [
-      { id: 'signs-grid', title: 'Sign Reference Cards', summary: 'Visual step-by-step instructions for helpful travel and emergency signs.' },
+      { id: 'signs-grid', title: 'Camera Communication Assistant & Sign Cards', summary: 'Detect supported hand gestures, speak editable phrases, or browse visual sign cards.' },
     ],
   },
   {
@@ -299,6 +299,7 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
       { id: 'settings-account', title: 'Account Info', summary: 'Manage display name and view account sync details.' },
       { id: 'settings-profiles', title: 'Accessibility Preferences', summary: 'Tap Edit Preferences to choose Deaf, Blind, Non-Speaking, Wheelchair, or Mobility profiles.' },
       { id: 'settings-interface', title: 'Interface & Alert Toggles', summary: 'Customize contrast, text size, reduced motion, speech speed, and vibration.' },
+      { id: 'settings-navi', title: 'NAVI Voice Assistant & Camera AI', summary: 'Configure "Hey NAVI" wake-word detection, language, speech speed, voice selection, Test Voice, and Gemini Vision consent.' },
       { id: 'settings-privacy', title: 'Privacy & Permissions', summary: 'Review camera, microphone, and GPS permissions and clear local cache or history.' },
     ],
   },

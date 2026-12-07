@@ -105,6 +105,21 @@ const preferencesSchema = z.object({
       flashBanner: z.boolean(),
     })
     .optional(),
+  assistantPreferences: z
+    .object({
+      naviEnabled: z.boolean().optional(),
+      wakeWordEnabled: z.boolean().optional(),
+      wakePhrase: z.string().min(2).max(40).optional(),
+      voiceLanguage: z.string().min(2).max(20).optional(),
+      speechSpeed: z.number().min(0.5).max(2).optional(),
+      voiceName: z.string().max(120).optional(),
+      cameraAssistanceEnabled: z.boolean().optional(),
+      allowGeminiVision: z.boolean().optional(),
+      gestureCommunicationEnabled: z.boolean().optional(),
+      hapticAlerts: z.boolean().optional(),
+      privacyConsentAccepted: z.boolean().optional(),
+    })
+    .optional(),
   otherRequirementsNote: z.string().max(400).optional(),
   activeExperience: z
     .enum(['AUTO', 'DEAF', 'BLIND', 'NON_SPEAKING', 'COMBINED'])

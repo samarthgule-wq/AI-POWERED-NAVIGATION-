@@ -80,6 +80,20 @@ export interface AlertSettings {
   flashBanner: boolean;
 }
 
+export interface AssistantPreferences {
+  naviEnabled: boolean;
+  wakeWordEnabled: boolean;
+  wakePhrase: string;
+  voiceLanguage: string;
+  speechSpeed: number;
+  voiceName: string;
+  cameraAssistanceEnabled: boolean;
+  allowGeminiVision: boolean;
+  gestureCommunicationEnabled: boolean;
+  hapticAlerts: boolean;
+  privacyConsentAccepted: boolean;
+}
+
 export interface UserPreferences {
   modes: AccessibilityMode[];
   voiceInstructions: boolean;
@@ -98,6 +112,7 @@ export interface UserPreferences {
   speechPreferences?: SpeechPreferences;
   communicationPreferences?: CommunicationPreferences;
   alertSettings?: AlertSettings;
+  assistantPreferences?: Partial<AssistantPreferences>;
   otherRequirementsNote?: string;
   activeExperience?: 'AUTO' | 'DEAF' | 'BLIND' | 'NON_SPEAKING' | 'COMBINED';
   onboardingStatus?: 'PENDING' | 'COMPLETED' | 'SKIPPED';

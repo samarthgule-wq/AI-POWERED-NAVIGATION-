@@ -66,6 +66,19 @@ export class PrismaStore {
       u.preferences?.onboardingStatus === 'SKIPPED'
         ? u.preferences.onboardingStatus
         : 'PENDING';
+    const defaultAssistantPrefs = {
+      naviEnabled: true,
+      wakeWordEnabled: true,
+      wakePhrase: 'Hey NAVI',
+      voiceLanguage: u.preferences?.preferredLanguage === 'hi' ? 'hi-IN' : u.preferences?.preferredLanguage === 'es' ? 'es-ES' : u.preferences?.preferredLanguage === 'fr' ? 'fr-FR' : 'en-US',
+      speechSpeed: 0.98,
+      voiceName: '',
+      cameraAssistanceEnabled: true,
+      allowGeminiVision: false,
+      gestureCommunicationEnabled: true,
+      hapticAlerts: true,
+      privacyConsentAccepted: false,
+    };
     return {
       id: u.id,
       email: u.email,
@@ -91,6 +104,10 @@ export class PrismaStore {
             preferRampsElevators: u.preferences.preferRampsElevators,
             onboardingStatus: statusFromCol,
             ...details,
+            assistantPreferences: {
+              ...defaultAssistantPrefs,
+              ...details.assistantPreferences,
+            },
           }
         : {
             modes: ['STANDARD'],
@@ -105,6 +122,7 @@ export class PrismaStore {
             avoidSteepSlopes: true,
             preferRampsElevators: true,
             onboardingStatus: 'PENDING',
+            assistantPreferences: defaultAssistantPrefs,
           },
     };
   }
@@ -208,6 +226,21 @@ export class PrismaStore {
       speechPreferences: merged.speechPreferences,
       communicationPreferences: merged.communicationPreferences,
       alertSettings: merged.alertSettings,
+      assistantPreferences: {
+        naviEnabled: true,
+        wakeWordEnabled: true,
+        wakePhrase: 'Hey NAVI',
+        voiceLanguage: 'en-US',
+        speechSpeed: 0.98,
+        voiceName: '',
+        cameraAssistanceEnabled: true,
+        allowGeminiVision: false,
+        gestureCommunicationEnabled: true,
+        hapticAlerts: true,
+        privacyConsentAccepted: false,
+        ...existing?.preferences.assistantPreferences,
+        ...prefs.assistantPreferences,
+      },
       otherRequirementsNote: merged.otherRequirementsNote,
       activeExperience: merged.activeExperience,
       onboardingStatus: nextOnboardingStatus,

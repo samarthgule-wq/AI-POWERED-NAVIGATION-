@@ -263,7 +263,7 @@ export function EmergencyPage() {
           <Card variant="elevated" data-navi-section="sos-trigger" className="lg:col-span-7 space-y-5 border-2 border-red-500/35">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
               <div className="flex items-center gap-2.5">
-                <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-red-500 to-rose-600 text-white flex items-center justify-center shadow-sm">
+                <div className="h-9 w-9 rounded-lg bg-red-600 text-white flex items-center justify-center shadow-sm">
                   <AlertOctagon className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div>
@@ -281,7 +281,7 @@ export function EmergencyPage() {
             {countdown !== null ? (
               <div
                 role="alert"
-                className="rounded-2xl bg-gradient-to-br from-red-600 to-rose-700 text-white p-6 text-center space-y-4 shadow-xl"
+                className="rounded-xl bg-red-600 border border-red-700 text-white p-6 text-center space-y-4 shadow-md"
               >
                 <p className="text-3xl font-extrabold tracking-tight">
                   Sending SOS Alert in {countdown}...
@@ -304,7 +304,7 @@ export function EmergencyPage() {
                 <button
                   type="button"
                   onClick={() => setCountdown(4)}
-                  className="relative min-h-[104px] rounded-2xl bg-gradient-to-br from-red-600 to-rose-600 hover:brightness-105 text-white p-5 font-extrabold text-xl flex items-center justify-center gap-3 shadow-lg shadow-red-600/25 cursor-pointer transition-all focus:ring-4 focus:ring-red-300"
+                  className="relative min-h-[104px] rounded-xl bg-red-600 hover:bg-red-700 border border-red-700 text-white p-5 font-extrabold text-xl flex items-center justify-center gap-3 shadow-sm cursor-pointer transition-colors focus:ring-4 focus:ring-red-300"
                 >
                   <span className="h-3 w-3 rounded-full bg-white animate-pulse-beacon" aria-hidden="true" />
                   <ShieldAlert className="h-8 w-8" aria-hidden="true" />

@@ -17,6 +17,7 @@ import emergencyRoutes from './routes/emergency.js';
 import communicationRoutes from './routes/communication.js';
 import feedbackRoutes from './routes/feedback.js';
 import assistantRoutes from './routes/assistant.js';
+import visionRoutes from './routes/vision.js';
 
 function isOriginAllowed(origin: string | undefined): boolean {
   if (!origin) return true;
@@ -125,6 +126,7 @@ export function createApp() {
   app.use('/api/communication', communicationRoutes);
   app.use('/api/feedback', feedbackRoutes);
   app.use('/api/assistant', assistantRoutes);
+  app.use('/api/vision', visionRoutes);
 
   app.use(errorHandler);
   return app;

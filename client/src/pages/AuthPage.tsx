@@ -10,7 +10,6 @@ import {
   Mail,
   MessageSquare,
   ShieldCheck,
-  Sparkles,
   User,
 } from 'lucide-react';
 import type { AccessibilityMode } from '../types';
@@ -18,7 +17,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useAccessibility } from '../contexts/AccessibilityContext';
 import { AiAssistantWidget } from '../components/assistant/AiAssistantWidget';
 import { NaviGuideLogo } from '../components/brand/NaviGuideLogo';
-import { Badge, Button, Card, FieldLabel, Input } from '../components/ui/Primitives';
+import { Button, Card, FieldLabel, Input } from '../components/ui/Primitives';
 
 const REGISTRATION_PROFILES: Array<{
   id: AccessibilityMode;
@@ -164,84 +163,83 @@ export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }
   return (
     <div className="min-h-screen grid lg:grid-cols-12 bg-[var(--bg-page)] text-[var(--text-primary)]">
       {/* Left Split-Screen Brand & Feature Showcase */}
-      <aside className="lg:col-span-5 hero-mesh-bg text-white p-8 sm:p-10 lg:p-12 flex flex-col justify-between gap-8">
+      <aside className="lg:col-span-5 bg-[#0F172A] text-white border-r border-slate-800 p-8 sm:p-10 lg:p-12 flex flex-col justify-between gap-8">
         <div className="space-y-8">
           <Link to="/" className="inline-block">
             <NaviGuideLogo
               size="md"
               showWordmark
               wordmarkTone="light"
-              subtitle="Accessible Mobility AI"
+              subtitle="Accessible Navigation & Assistance"
             />
           </Link>
 
-          <div className="space-y-4">
-            <Badge tone="cyan" className="!bg-white/10 !text-[#A5F3FC] !border-[#25C9E8]/35">
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              Tailored To Your Abilities
-            </Badge>
-            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight">
+          <div className="space-y-3">
+            <p className="inline-flex items-center rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 uppercase tracking-wide">
+              Accessibility-First Account
+            </p>
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight leading-tight">
               Your personalized navigation experience awaits.
             </h1>
-            <p className="text-sm sm:text-base text-slate-200 leading-relaxed max-w-md">
-              Sign in or create an account to save your Blind, Deaf, Non-Speaking, or combined accessibility preferences, saved phrases, and trusted contacts across devices.
+            <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-md">
+              Sign in or create an account to sync Blind, Deaf, Non-Speaking, or mobility preferences, saved communication phrases, and trusted contacts.
             </p>
           </div>
 
           <div className="grid sm:grid-cols-3 lg:grid-cols-1 gap-3">
-            <div className="rounded-2xl border border-white/15 bg-white/8 p-3.5 flex items-center gap-3 backdrop-blur-sm">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#3867FF]/30 text-[#25C9E8]">
+            <div className="rounded-xl border border-slate-800 bg-slate-900 p-3.5 flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-950 text-sky-400">
                 <EyeOff className="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
                 <p className="text-sm font-bold">Blind / Low-Vision</p>
-                <p className="text-xs text-slate-300">Audio-first guidance &amp; AI camera alerts</p>
+                <p className="text-xs text-slate-400">Voice guidance &amp; obstacle camera cues</p>
               </div>
             </div>
-            <div className="rounded-2xl border border-white/15 bg-white/8 p-3.5 flex items-center gap-3 backdrop-blur-sm">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FF9B54]/25 text-[#FF9B54]">
+            <div className="rounded-xl border border-slate-800 bg-slate-900 p-3.5 flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-amber-950 text-amber-400">
                 <EarOff className="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
                 <p className="text-sm font-bold">Deaf / Hard-of-Hearing</p>
-                <p className="text-xs text-slate-300">Visual arrows, vibration alerts &amp; live captions</p>
+                <p className="text-xs text-slate-400">Visual arrows, vibration alerts &amp; live captions</p>
               </div>
             </div>
-            <div className="rounded-2xl border border-white/15 bg-white/8 p-3.5 flex items-center gap-3 backdrop-blur-sm">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#12BFA5]/25 text-[#5EEAD4]">
+            <div className="rounded-xl border border-slate-800 bg-slate-900 p-3.5 flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-950 text-emerald-400">
                 <MessageSquare className="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
                 <p className="text-sm font-bold">Non-Speaking</p>
-                <p className="text-xs text-slate-300">Text-to-speech, AAC board &amp; quick cards</p>
+                <p className="text-xs text-slate-400">Gesture recognition, TTS &amp; communication cards</p>
               </div>
             </div>
           </div>
         </div>
 
-        <p className="text-xs text-slate-300 flex items-center gap-2">
-          <ShieldCheck className="h-4 w-4 text-[#12BFA5] shrink-0" aria-hidden="true" />
+        <p className="text-xs text-slate-400 flex items-center gap-2">
+          <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
           Protected with scrypt password hashing &amp; JWT authentication.
         </p>
       </aside>
 
       {/* Right Authentication Form Panel */}
-      <main className="lg:col-span-7 flex items-center justify-center p-6 sm:p-10 page-mesh-tint">
-        <div className="w-full max-w-md space-y-6 page-enter">
+      <main className="lg:col-span-7 flex items-center justify-center p-6 sm:p-10 bg-[var(--bg-page)]">
+        <div className="w-full max-w-md space-y-6">
           <Card className="space-y-5 p-6 sm:p-7">
             <div className="space-y-1">
-              <h2 className="text-2xl font-extrabold tracking-tight">
-                {mode === 'login' ? 'Welcome back' : 'Create your account'}
+              <h2 className="text-2xl font-bold tracking-tight">
+                {mode === 'login' ? 'Sign in to NAVIGUIDE' : 'Create your account'}
               </h2>
               <p className="text-sm text-[var(--text-secondary)]">
                 {mode === 'login'
-                  ? 'Sign in to restore your saved accessibility configuration.'
-                  : 'Get started in seconds and personalize your experience.'}
+                  ? 'Restore your saved accessibility configuration.'
+                  : 'Create an account and choose your accessibility preferences.'}
               </p>
             </div>
 
             <div
-              className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--bg-elevated)] p-1 border border-[var(--border-subtle)]"
+              className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--bg-elevated)] p-1 border border-[var(--border-subtle)]"
               role="tablist"
             >
               <button
@@ -253,9 +251,9 @@ export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }
                   setError(null);
                   setSuccessMsg(null);
                 }}
-                className={`min-h-[44px] rounded-lg text-sm font-bold transition-all cursor-pointer ${
+                className={`min-h-[44px] rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
                   mode === 'login'
-                    ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white shadow-sm'
+                    ? 'bg-[#1D4ED8] text-white'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -270,9 +268,9 @@ export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }
                   setError(null);
                   setSuccessMsg(null);
                 }}
-                className={`min-h-[44px] rounded-lg text-sm font-bold transition-all cursor-pointer ${
+                className={`min-h-[44px] rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
                   mode === 'register'
-                    ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white shadow-sm'
+                    ? 'bg-[#1D4ED8] text-white'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >

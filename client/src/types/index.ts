@@ -78,6 +78,20 @@ export interface AlertSettings {
   flashBanner: boolean;
 }
 
+export interface AssistantPreferences {
+  naviEnabled: boolean;
+  wakeWordEnabled: boolean;
+  wakePhrase: string;
+  voiceLanguage: string;
+  speechSpeed: number;
+  voiceName: string;
+  cameraAssistanceEnabled: boolean;
+  allowGeminiVision: boolean;
+  gestureCommunicationEnabled: boolean;
+  hapticAlerts: boolean;
+  privacyConsentAccepted: boolean;
+}
+
 export interface UserPreferences {
   modes: AccessibilityMode[];
   voiceInstructions: boolean;
@@ -96,6 +110,7 @@ export interface UserPreferences {
   speechPreferences?: SpeechPreferences;
   communicationPreferences?: CommunicationPreferences;
   alertSettings?: AlertSettings;
+  assistantPreferences?: Partial<AssistantPreferences>;
   otherRequirementsNote?: string;
   activeExperience?: 'AUTO' | 'DEAF' | 'BLIND' | 'NON_SPEAKING' | 'COMBINED';
   onboardingStatus?: 'PENDING' | 'COMPLETED' | 'SKIPPED';
@@ -394,6 +409,82 @@ export interface AssistantChatResponse {
   followUpSuggestions: string[];
   shouldSpeak: boolean;
   model: string;
+}
+
+export interface VisionAnalysisResult {
+  description: string;
+  observation: string;
+  interpretationNote: string;
+  safetyNotice: string;
+  confidenceLevel: 'HIGH' | 'MEDIUM' | 'UNCERTAIN';
+  shouldSpeak: boolean;
+  model: string;
+}
+
+export interface PythonVisionStatus {
+  configured: boolean;
+  available: boolean;
+  engine: string;
+  opencvVersion?: string;
+  mediapipeVersion?: string;
+  models?: {
+    objectDetectorReady: boolean;
+    handLandmarkerReady: boolean;
+  };
+  message: string;
+}
+
+export type CameraGuidanceStatus =
+  | 'OK'
+  | 'BLOCKED'
+  | 'TOO_DARK'
+  | 'TOO_CLOSE'
+  | 'POINTING_UP'
+  | 'POINTING_DOWN'
+  | 'TILTED_SIDEWAYS'
+  | 'BLURRY';
+
+export interface CameraGuidanceResult {
+  status: CameraGuidanceStatus;
+  isUsable: boolean;
+  message: string | null;
+  brightness: number;
+  contrastStd: number;
+  sharpness: number;
+  edgeDensity?: number;
+}
+
+export interface PythonObstacleResponse {
+  width: number;
+  height: number;
+  brightness: number;
+  sharpness: number;
+  lowQualityWarning: string | null;
+  cameraGuidance?: CameraGuidanceResult;
+  detections: Array<{
+    id: string;
+    label: string;
+    confidence: number;
+    bbox: [number, number, number, number];
+    position: 'LEFT' | 'CENTER' | 'RIGHT';
+    severity: 'HIGH' | 'MEDIUM' | 'LOW';
+    alertMessage: string;
+    source: 'PYTHON_MEDIAPIPE' | 'PYTHON_OPENCV_HAZARD';
+  }>;
+  processingMs: number;
+  engine: string;
+}
+
+export interface PythonHandResponse {
+  handDetected: boolean;
+  landmarks: Array<{ x: number; y: number; z?: number }>;
+  gesture: string;
+  phrase: string;
+  confidence: number;
+  uncertain: boolean;
+  details: string;
+  processingMs: number;
+  engine: string;
 }
 
 export interface AdminDashboardStats {

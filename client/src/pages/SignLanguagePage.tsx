@@ -1,7 +1,44 @@
-import { useRef, useState } from 'react';
-import { BookOpen, Camera, CameraOff, Hand, Info, ShieldCheck } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import {
+  BookOpen,
+  Camera,
+  CameraOff,
+  Check,
+  Edit3,
+  Eye,
+  Hand,
+  Info,
+  Loader2,
+  Maximize2,
+  MessageSquare,
+  ShieldCheck,
+  Volume2,
+  X,
+} from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
-import { Badge, Button, Card } from '../components/ui/Primitives';
+import { Badge, Button, Card, Input } from '../components/ui/Primitives';
+import { useAccessibility } from '../contexts/AccessibilityContext';
+import { useAuth } from '../contexts/AuthContext';
+import { api } from '../lib/api';
+import {
+  classifyHandLandmarks,
+  GESTURE_VOCABULARY,
+  HAND_CONNECTIONS,
+  loadMediaPipeHandLandmarker,
+  measureWaveAmplitude,
+  stabilizeGestureHistory,
+  type GestureClassificationResult,
+  type HandModelStatus,
+  type MediaPipeHandLandmarkerHandle,
+  type NormalizedLandmark,
+} from '../lib/handGestureClassifier';
+import { speakText } from '../lib/speech';
+import {
+  analyzeVideoFrameVisibility,
+  captureCompressedVideoFrame,
+} from '../lib/visionAdapter';
+import type { PythonVisionStatus, VisionAnalysisResult } from '../types';
 
 interface SignEntry {
   id: string;
@@ -107,6 +144,16 @@ const SIGN_REFERENCES: SignEntry[] = [
   },
 ];
 
+const QUICK_COMMUNICATION_PHRASES = [
+  'I need help.',
+  'I cannot speak. Please use text.',
+  'Yes, please.',
+  'No, thank you.',
+  'Stop here, please.',
+  'Thank you for helping me.',
+  'I need assistance finding my route.',
+];
+
 function SignIllustration({ cue, word }: { cue: string; word: string }) {
   return (
     <svg
@@ -140,53 +187,732 @@ function SignIllustration({ cue, word }: { cue: string; word: string }) {
 }
 
 export function SignLanguagePage() {
+  const { user, updatePreferences } = useAuth();
+  const { preferences } = useAccessibility();
+
   const [filter, setFilter] = useState<'ALL' | 'ESSENTIAL' | 'NAVIGATION' | 'EMERGENCY'>('ALL');
   const [cameraActive, setCameraActive] = useState(false);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [camError, setCamError] = useState<string | null>(null);
+  const [cvEngine, setCvEngine] = useState<'BROWSER' | 'PYTHON'>('BROWSER');
+  const [pythonStatus, setPythonStatus] = useState<PythonVisionStatus | null>(null);
+  const [modelStatus, setModelStatus] = useState<HandModelStatus>({
+    state: 'IDLE',
+    message: 'MediaPipe Hand Landmarker loads when camera starts.',
+  });
+
+  const [classification, setClassification] = useState<GestureClassificationResult>({
+    handDetected: false,
+    gesture: 'None',
+    phrase: '',
+    confidence: 0,
+    uncertain: false,
+    details: 'Start Camera to detect supported hand gestures.',
+  });
+  const [draftPhrase, setDraftPhrase] = useState('');
+  const [isEditingPhrase, setIsEditingPhrase] = useState(false);
+  const [showLargeTextCard, setShowLargeTextCard] = useState(false);
+
+  const [geminiConsent, setGeminiConsent] = useState(
+    preferences.assistantPreferences?.allowGeminiVision ?? false
+  );
+  const [personLoading, setPersonLoading] = useState(false);
+  const [personResult, setPersonResult] = useState<VisionAnalysisResult | null>(null);
+  const [personError, setPersonError] = useState<string | null>(null);
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const landmarkerRef = useRef<MediaPipeHandLandmarkerHandle | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const lastDetectTsRef = useRef<number>(0);
+  const wristHistoryRef = useRef<number[]>([]);
+  const historyRef = useRef<GestureClassificationResult[]>([]);
+
+  const savedPhrasesQuery = useQuery({
+    queryKey: ['saved-phrases'],
+    enabled: Boolean(user),
+    queryFn: () => api.communication.listPhrases().then((r) => r.phrases),
+  });
 
   const visibleSigns =
     filter === 'ALL'
       ? SIGN_REFERENCES
       : SIGN_REFERENCES.filter((s) => s.category === filter);
 
-  async function togglePracticeCamera() {
-    if (cameraActive) {
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-      if (videoRef.current) videoRef.current.srcObject = null;
-      setCameraActive(false);
-      return;
+  const combinedQuickPhrases = Array.from(
+    new Set([
+      ...(savedPhrasesQuery.data?.map((p) => p.phrase) ?? []),
+      ...QUICK_COMMUNICATION_PHRASES,
+    ])
+  ).slice(0, 10);
+
+  useEffect(() => {
+    void api.vision
+      .pythonStatus()
+      .then((st) => {
+        setPythonStatus(st);
+        if (st.available) {
+          setCvEngine('PYTHON');
+        }
+      })
+      .catch(() => {
+        setPythonStatus(null);
+      });
+    return () => {
+      stopCamera();
+    };
+  }, []);
+
+  function drawHandSkeleton(landmarks: NormalizedLandmark[], width: number, height: number) {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, width, height);
+
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = Math.max(2.5, width / 260);
+    for (const [startIdx, endIdx] of HAND_CONNECTIONS) {
+      const a = landmarks[startIdx];
+      const b = landmarks[endIdx];
+      if (!a || !b) continue;
+      ctx.beginPath();
+      ctx.moveTo(a.x * width, a.y * height);
+      ctx.lineTo(b.x * width, b.y * height);
+      ctx.stroke();
     }
+
+    ctx.fillStyle = '#10B981';
+    for (const pt of landmarks) {
+      ctx.beginPath();
+      ctx.arc(pt.x * width, pt.y * height, Math.max(4, width / 160), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function clearHandCanvas() {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    ctx?.clearRect(0, 0, canvas.width, canvas.height);
+  }
+
+  function stopCamera() {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    wristHistoryRef.current = [];
+    historyRef.current = [];
+    clearHandCanvas();
+    setCameraActive(false);
+  }
+
+  async function waitForVideoFrame(video: HTMLVideoElement): Promise<void> {
+    if (video.readyState >= 2 && video.videoWidth > 0) return;
+    await new Promise<void>((resolve) => {
+      const onLoaded = () => {
+        video.removeEventListener('loadedmetadata', onLoaded);
+        resolve();
+      };
+      video.addEventListener('loadedmetadata', onLoaded);
+      window.setTimeout(() => {
+        video.removeEventListener('loadedmetadata', onLoaded);
+        resolve();
+      }, 1500);
+    });
+  }
+
+  async function startCamera(targetFacing = facingMode) {
+    stopCamera();
     setCamError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCamError('Camera API unavailable in this browser.');
+      setCamError('Camera API unavailable in this browser. Use Quick Phrases or typed Speech below.');
       return;
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user' },
+        video: {
+          facingMode: { ideal: targetFacing },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
         audio: false,
       });
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
+        await waitForVideoFrame(videoRef.current);
       }
       setCameraActive(true);
+      if (cvEngine === 'PYTHON') {
+        setModelStatus({
+          state: 'READY',
+          message: 'Python OpenCV + MediaPipe Hand Landmarker active',
+        });
+      } else {
+        setModelStatus({ state: 'LOADING', message: 'Loading MediaPipe 21-point Hand Landmarker...' });
+        const loaded = await loadMediaPipeHandLandmarker();
+        landmarkerRef.current = loaded.landmarker;
+        setModelStatus(loaded.status);
+      }
     } catch (err) {
       setCamError(err instanceof Error ? err.message : 'Camera permission denied.');
     }
   }
 
+  useEffect(() => {
+    if (cameraActive && cvEngine === 'BROWSER' && !landmarkerRef.current) {
+      setModelStatus({ state: 'LOADING', message: 'Loading MediaPipe 21-point Hand Landmarker...' });
+      void loadMediaPipeHandLandmarker().then((loaded) => {
+        landmarkerRef.current = loaded.landmarker;
+        setModelStatus(loaded.status);
+      });
+    }
+  }, [cameraActive, cvEngine]);
+
+  // Run monotonic inference loop via Python CV Engine (~3 FPS) OR Browser MediaPipe (~15 FPS)
+  useEffect(() => {
+    if (!cameraActive) return;
+    let cancelled = false;
+    let pyInFlight = false;
+
+    const tick = () => {
+      if (cancelled) return;
+      const now = performance.now();
+      const video = videoRef.current;
+
+      if (cvEngine === 'PYTHON' && user) {
+        if (
+          video &&
+          video.readyState >= 2 &&
+          video.videoWidth > 0 &&
+          !pyInFlight &&
+          now - lastDetectTsRef.current >= 320
+        ) {
+          lastDetectTsRef.current = now;
+          pyInFlight = true;
+          const frame = captureCompressedVideoFrame(video, 512, 0.7);
+          if (frame) {
+            const waveSpan = measureWaveAmplitude(wristHistoryRef.current);
+            void api.vision
+              .pythonHands({ imageBase64: frame, motionSpanX: waveSpan })
+              .then((pyHand) => {
+                if (cancelled) return;
+                if (!pyHand.handDetected || pyHand.landmarks.length < 21) {
+                  wristHistoryRef.current = [];
+                  clearHandCanvas();
+                  const vis = analyzeVideoFrameVisibility(video, null, false);
+                  const blockedOrDark =
+                    vis && (vis.status === 'BLOCKED' || vis.status === 'TOO_DARK') ? vis.message : null;
+                  setClassification({
+                    handDetected: false,
+                    gesture: 'None',
+                    phrase: '',
+                    confidence: 0,
+                    uncertain: false,
+                    details: blockedOrDark ?? pyHand.details,
+                  });
+                } else {
+                  drawHandSkeleton(pyHand.landmarks, video.videoWidth, video.videoHeight);
+                  wristHistoryRef.current = [
+                    ...wristHistoryRef.current.slice(-5),
+                    pyHand.landmarks[0].x,
+                  ];
+                  const pred: GestureClassificationResult = {
+                    handDetected: true,
+                    gesture: pyHand.gesture as GestureClassificationResult['gesture'],
+                    phrase: pyHand.phrase,
+                    confidence: pyHand.confidence,
+                    uncertain: pyHand.uncertain,
+                    details: `${pyHand.details} (${pyHand.processingMs}ms)`,
+                  };
+                  historyRef.current = [...historyRef.current.slice(-4), pred];
+                  const stabilized = stabilizeGestureHistory(historyRef.current) ?? pred;
+                  setClassification(stabilized);
+                  if (stabilized.phrase && !isEditingPhrase && !stabilized.uncertain) {
+                    setDraftPhrase(stabilized.phrase);
+                  }
+                }
+              })
+              .catch(() => {
+                if (!cancelled) {
+                  setCamError('Python CV server unavailable — switched to Browser MediaPipe.');
+                  setCvEngine('BROWSER');
+                }
+              })
+              .finally(() => {
+                pyInFlight = false;
+              });
+          } else {
+            pyInFlight = false;
+          }
+        }
+      } else {
+        const landmarker = landmarkerRef.current;
+        if (
+          video &&
+          landmarker &&
+          video.readyState >= 2 &&
+          video.videoWidth > 0 &&
+          now - lastDetectTsRef.current >= 66
+        ) {
+          lastDetectTsRef.current = now;
+          try {
+            const result = landmarker.detectForVideo(video, now);
+            const hand = result.landmarks?.[0];
+            if (!hand || hand.length < 21) {
+              wristHistoryRef.current = [];
+              clearHandCanvas();
+              const vis = analyzeVideoFrameVisibility(video, null, false);
+              const blockedOrDark =
+                vis && (vis.status === 'BLOCKED' || vis.status === 'TOO_DARK') ? vis.message : null;
+              setClassification({
+                handDetected: false,
+                gesture: 'None',
+                phrase: '',
+                confidence: 0,
+                uncertain: false,
+                details: blockedOrDark ?? 'Show one hand in good lighting inside the frame.',
+              });
+            } else {
+              drawHandSkeleton(hand, video.videoWidth, video.videoHeight);
+              wristHistoryRef.current = [...wristHistoryRef.current.slice(-5), hand[0].x];
+              const waveSpan = measureWaveAmplitude(wristHistoryRef.current);
+
+              const framePred = classifyHandLandmarks(hand, waveSpan);
+              historyRef.current = [...historyRef.current.slice(-4), framePred];
+              const stabilized = stabilizeGestureHistory(historyRef.current) ?? framePred;
+              setClassification(stabilized);
+
+              if (stabilized.phrase && !isEditingPhrase && !stabilized.uncertain) {
+                setDraftPhrase(stabilized.phrase);
+              }
+            }
+          } catch {
+            // Ignore transient frame timestamp glitch
+          }
+        }
+      }
+
+      rafRef.current = window.requestAnimationFrame(tick);
+    };
+
+    rafRef.current = window.requestAnimationFrame(tick);
+
+    return () => {
+      cancelled = true;
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [cameraActive, cvEngine, isEditingPhrase, user]);
+
+  function handleSpeakResult(textToSpeak = draftPhrase) {
+    const clean = textToSpeak.trim();
+    if (!clean) return;
+    speakText(clean, {
+      volume: preferences.alertVolume,
+      lang: preferences.assistantPreferences?.voiceLanguage || preferences.preferredLanguage,
+      rate:
+        preferences.assistantPreferences?.speechSpeed ??
+        preferences.communicationPreferences?.speechRate ??
+        0.95,
+      voiceName:
+        preferences.assistantPreferences?.voiceName ||
+        preferences.communicationPreferences?.voiceName,
+      interrupt: true,
+    });
+  }
+
+  async function handleEnableGeminiConsent(enabled: boolean) {
+    setGeminiConsent(enabled);
+    if (user && preferences.assistantPreferences) {
+      try {
+        await updatePreferences({
+          assistantPreferences: {
+            ...preferences.assistantPreferences,
+            allowGeminiVision: enabled,
+          },
+        });
+      } catch {
+        // non-blocking
+      }
+    }
+  }
+
+  async function handleAnalyzeOtherPerson() {
+    if (!cameraActive || !videoRef.current || personLoading) return;
+    if (!geminiConsent) {
+      setPersonError('Grant Gemini Vision consent below before sending a sampled frame.');
+      return;
+    }
+    if (!user) {
+      setPersonError('Sign in to analyze another person’s visible actions using Gemini Vision.');
+      return;
+    }
+    const frame = captureCompressedVideoFrame(videoRef.current, 640, 0.72);
+    if (!frame) {
+      setPersonError('Camera video frame not ready yet.');
+      return;
+    }
+    setPersonLoading(true);
+    setPersonError(null);
+    try {
+      const res = await api.assistant.analyzeVision({
+        imageBase64: frame,
+        mimeType: 'image/jpeg',
+        mode: 'OTHER_PERSON_ACTION',
+        userConsentConfirmed: true,
+      });
+      setPersonResult(res);
+    } catch (err) {
+      setPersonError(
+        err instanceof Error ? err.message : 'Could not analyze visible action right now.'
+      );
+    } finally {
+      setPersonLoading(false);
+    }
+  }
+
   return (
     <AppShell
-      title="Sign-Language Reference & Learning"
-      subtitle="Common communication signs, illustrated references, and optional future-ready camera module."
+      title="Camera Communication & Sign Assistant"
+      subtitle="Recognize supported communication gestures with MediaPipe, edit and speak phrases aloud, or understand visible actions."
     >
       <div className="space-y-6">
-        {/* Category Filters */}
+        {/* Primary Camera Communication Assistant Module */}
+        <Card variant="elevated" data-navi-section="signs-grid" className="space-y-5 border-2 border-[#12BFA5]/35">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="h-9 w-9 rounded-xl bg-[#12BFA5]/15 text-[#12BFA5] flex items-center justify-center">
+                  <Hand className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <h2 className="text-xl font-extrabold tracking-tight">
+                  Camera Communication Assistant
+                </h2>
+                <Badge tone={modelStatus.state === 'READY' ? 'teal' : 'cyan'}>
+                  {modelStatus.state === 'READY' ? 'MediaPipe Hand Landmarker Active' : '7-Gesture Vocabulary'}
+                </Badge>
+              </div>
+              <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                Recognizes 7 documented communication gestures locally with confirmation before speaking. Not full ASL/ISL translation.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant={cvEngine === 'PYTHON' ? 'primary' : 'outline'}
+                onClick={() => setCvEngine('PYTHON')}
+              >
+                Python CV ({pythonStatus?.available ? 'Ready' : 'Offline'})
+              </Button>
+              <Button
+                size="sm"
+                variant={cvEngine === 'BROWSER' ? 'primary' : 'outline'}
+                onClick={() => setCvEngine('BROWSER')}
+              >
+                Browser On-Device
+              </Button>
+              {!cameraActive ? (
+                <Button size="lg" variant="primary" onClick={() => void startCamera()}>
+                  <Camera className="h-5 w-5" aria-hidden="true" />
+                  Start Camera
+                </Button>
+              ) : (
+                <>
+                  <Button size="lg" variant="danger" onClick={stopCamera}>
+                    <CameraOff className="h-5 w-5" aria-hidden="true" />
+                    Stop Camera
+                  </Button>
+                  <Button
+                    size="md"
+                    variant="outline"
+                    onClick={() => {
+                      const nextMode = facingMode === 'user' ? 'environment' : 'user';
+                      setFacingMode(nextMode);
+                      void startCamera(nextMode);
+                    }}
+                  >
+                    Switch Camera ({facingMode === 'user' ? 'Front' : 'Back'})
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div
+            role="note"
+            className="rounded-xl border border-[#3867FF]/30 bg-[#3867FF]/8 p-3.5 text-xs flex items-start gap-2.5"
+          >
+            <Info className="h-4 w-4 text-[#3867FF] shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <strong>Honest Scope Notice:</strong> On-device MediaPipe detects 21 hand landmarks to classify <strong>7 validated gestures</strong> (Yes, No, Help, Stop, Thank you, Hello, I need assistance). Uncertain detections require confirmation before speaking. Generic camera frames are never stored.
+            </div>
+          </div>
+
+          {camError && (
+            <p role="alert" className="rounded-xl bg-red-500/12 border border-red-500/30 p-3 text-xs font-semibold text-red-700 dark:text-red-300">
+              {camError}
+            </p>
+          )}
+
+          <div className="grid lg:grid-cols-12 gap-5">
+            {/* Live Preview + Landmark Overlay */}
+            <div className="lg:col-span-6 space-y-2">
+              <div className="relative w-full aspect-video max-h-[380px] rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center">
+                <div
+                  className={
+                    facingMode === 'user'
+                      ? 'relative w-full h-full -scale-x-100'
+                      : 'relative w-full h-full'
+                  }
+                >
+                  <video
+                    ref={videoRef}
+                    playsInline
+                    muted
+                    className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-150 ${
+                      cameraActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                    }`}
+                  />
+                  <canvas
+                    ref={canvasRef}
+                    className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                  />
+                </div>
+                {!cameraActive && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center text-center text-slate-200 p-6 space-y-2">
+                    <Hand className="h-9 w-9 mx-auto text-sky-400" aria-hidden="true" />
+                    <p className="text-sm font-semibold">Camera Communication Preview</p>
+                    <p className="text-xs text-slate-300">
+                      Press Start Camera to detect supported gestures or observe another person.
+                    </p>
+                  </div>
+                )}
+              </div>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Model status: {modelStatus.message}
+              </p>
+            </div>
+
+            {/* Recognized Gesture + Confirmation + Edit & Speak Controls */}
+            <div className="lg:col-span-6 flex flex-col justify-between gap-4">
+              <div className="elevated-card rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Detected Gesture
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Badge tone={classification.handDetected ? (classification.uncertain ? 'orange' : 'teal') : 'slate'}>
+                      {classification.gesture}
+                    </Badge>
+                    <Badge tone="blue">
+                      Confidence: {Math.round(classification.confidence * 100)}%
+                    </Badge>
+                  </div>
+                </div>
+
+                <p className="text-xs text-[var(--text-secondary)]">{classification.details}</p>
+
+                {classification.uncertain && classification.handDetected && (
+                  <div
+                    role="status"
+                    className="rounded-xl border border-amber-500/40 bg-amber-500/12 p-2.5 text-xs font-semibold text-amber-800 dark:text-amber-200"
+                  >
+                    Confidence is uncertain — review or edit the phrase below before speaking.
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label htmlFor="comm-recognized-phrase" className="block text-xs font-bold">
+                    Recognized Communication / Edit Before Speaking
+                  </label>
+                  <Input
+                    id="comm-recognized-phrase"
+                    value={draftPhrase}
+                    onChange={(e) => {
+                      setIsEditingPhrase(true);
+                      setDraftPhrase(e.target.value);
+                    }}
+                    placeholder="Recognized gesture phrase appears here, or type anything..."
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Button
+                    type="button"
+                    size="md"
+                    variant="primary"
+                    disabled={!draftPhrase.trim()}
+                    onClick={() => handleSpeakResult(draftPhrase)}
+                  >
+                    <Volume2 className="h-4 w-4" aria-hidden="true" />
+                    Speak Result
+                  </Button>
+                  <Button
+                    type="button"
+                    size="md"
+                    variant="outline"
+                    disabled={!draftPhrase.trim()}
+                    onClick={() => setShowLargeTextCard(true)}
+                  >
+                    <Maximize2 className="h-4 w-4" aria-hidden="true" />
+                    Show as Text
+                  </Button>
+                  <Button
+                    type="button"
+                    size="md"
+                    variant="outline"
+                    onClick={() => setIsEditingPhrase(true)}
+                  >
+                    <Edit3 className="h-4 w-4" aria-hidden="true" />
+                    Edit
+                  </Button>
+                  <Button
+                    type="button"
+                    size="md"
+                    variant="ghost"
+                    onClick={() => {
+                      setDraftPhrase('');
+                      setIsEditingPhrase(false);
+                    }}
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+
+              {/* Understand Other Person's Visible Actions (Gemini Vision Consented) */}
+              <div className="elevated-card rounded-2xl p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold flex items-center gap-1.5">
+                      <Eye className="h-4 w-4 text-[#8057F5]" aria-hidden="true" />
+                      Understand Other Person (Observation Only)
+                    </h3>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Switch to back camera, point at another person, and describe strictly observable actions.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={!cameraActive || personLoading || !geminiConsent}
+                    onClick={() => void handleAnalyzeOtherPerson()}
+                  >
+                    {personLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    Describe Action
+                  </Button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1 border-t border-[var(--border-subtle)]">
+                  <span className="flex items-center gap-1 text-[var(--text-secondary)]">
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#12BFA5]" aria-hidden="true" />
+                    Gemini Vision Consent: {geminiConsent ? 'Enabled (Sampled)' : 'Off'}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={geminiConsent ? 'outline' : 'accent'}
+                    onClick={() => void handleEnableGeminiConsent(!geminiConsent)}
+                  >
+                    {geminiConsent ? 'Disable Gemini Vision' : 'Allow Gemini Vision'}
+                  </Button>
+                </div>
+
+                {personError && (
+                  <p role="alert" className="text-xs text-amber-700 dark:text-amber-300 font-medium">
+                    {personError}
+                  </p>
+                )}
+
+                {personResult && (
+                  <div role="status" className="rounded-xl bg-[#8057F5]/10 border border-[#8057F5]/30 p-3 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-[#8057F5]">Observed Action</span>
+                      <Badge tone={personResult.confidenceLevel === 'HIGH' ? 'teal' : 'orange'}>
+                        {personResult.confidenceLevel}
+                      </Badge>
+                    </div>
+                    <p className="font-semibold text-[var(--text-primary)]">{personResult.description}</p>
+                    <p className="text-[var(--text-secondary)]">
+                      <strong>Observation:</strong> {personResult.observation} &bull; <strong>Note:</strong> {personResult.interpretationNote}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Supported 7-Gesture Vocabulary + One-Tap Quick Communication Phrases */}
+          <div className="grid lg:grid-cols-2 gap-4 pt-2 border-t border-[var(--border-subtle)]">
+            <div className="space-y-2">
+              <h3 className="text-sm font-bold flex items-center gap-1.5">
+                <Check className="h-4 w-4 text-[#12BFA5]" aria-hidden="true" />
+                Supported Initial Gesture Vocabulary (7 Gestures)
+              </h3>
+              <ul className="grid sm:grid-cols-2 gap-2 text-xs">
+                {GESTURE_VOCABULARY.map((item) => (
+                  <li
+                    key={item.gesture}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5"
+                  >
+                    <p className="font-bold text-[var(--text-primary)]">
+                      {item.gesture} &rarr; &ldquo;{item.phrase}&rdquo;
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">{item.handShapeHint}</p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-sm font-bold flex items-center gap-1.5">
+                <MessageSquare className="h-4 w-4 text-[#3867FF]" aria-hidden="true" />
+                Quick Communication Phrases
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {combinedQuickPhrases.map((phrase) => (
+                  <Button
+                    key={phrase}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setDraftPhrase(phrase);
+                      setIsEditingPhrase(true);
+                      handleSpeakResult(phrase);
+                    }}
+                  >
+                    <Volume2 className="h-3.5 w-3.5 text-[#3867FF]" aria-hidden="true" />
+                    {phrase}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </Card>
+
+        {/* Category Filters & Illustrated Sign-Language Reference Cards */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-2">
             {(['ALL', 'ESSENTIAL', 'NAVIGATION', 'EMERGENCY'] as const).map((cat) => (
@@ -206,7 +932,6 @@ export function SignLanguagePage() {
           </Badge>
         </div>
 
-        {/* Illustrated Sign Cards */}
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {visibleSigns.map((sign) => (
             <Card key={sign.id} variant="elevated" className="space-y-3 flex flex-col justify-between hover:-translate-y-0.5 transition-all">
@@ -239,70 +964,37 @@ export function SignLanguagePage() {
           ))}
         </div>
 
-        {/* Future-Ready Sign Recognition Module (Honest Disclosure) */}
-        <Card variant="elevated" className="space-y-4 border-2 border-[#3867FF]/30">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <div className="h-8 w-8 rounded-xl bg-[#3867FF]/12 text-[#3867FF] flex items-center justify-center">
-                  <Hand className="h-4.5 w-4.5" aria-hidden="true" />
-                </div>
-                <h2 className="text-lg font-bold tracking-tight">
-                  Camera Sign-Language Practice &amp; Recognition Slot
-                </h2>
-                <Badge tone="orange">Model Integration Slot</Badge>
-              </div>
-              <p className="text-sm text-[var(--text-secondary)]">
-                Practice signing in front of your camera or connect a dedicated trained sign-language ONNX/TensorFlow model.
-              </p>
-            </div>
-            <Button
-              variant={cameraActive ? 'danger' : 'primary'}
-              onClick={togglePracticeCamera}
-            >
-              {cameraActive ? (
-                <>
-                  <CameraOff className="h-4 w-4" aria-hidden="true" /> Stop Practice Camera
-                </>
-              ) : (
-                <>
-                  <Camera className="h-4 w-4" aria-hidden="true" /> Open Practice Camera
-                </>
-              )}
-            </Button>
-          </div>
-
+        {/* Fullscreen Large Text Communication Card */}
+        {showLargeTextCard && (
           <div
-            role="note"
-            className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs flex items-start gap-2.5"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Communication Text Card"
+            className="fixed inset-0 z-50 hero-mesh-bg text-white p-6 flex flex-col items-center justify-center gap-6 page-enter"
           >
-            <Info className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
-            <div>
-              <strong>Transparency Notice:</strong> Generic hand or object detection is <strong>not</strong> accurate sign-language translation. Live sign translation remains disabled until a validated, domain-trained sign-language model (e.g., WLASL / MediaPipe Sign ONNX) is attached to the <code className="font-mono">SignRecognitionAdapter</code>.
+            <p className="text-xs font-extrabold uppercase tracking-widest text-[#5EEAD4]">
+              NAVIGUIDE AI &bull; COMMUNICATION CARD
+            </p>
+            <p className="text-3xl sm:text-5xl font-black text-center max-w-2xl leading-tight">
+              {draftPhrase}
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <Button size="lg" variant="accent" onClick={() => handleSpeakResult(draftPhrase)}>
+                <Volume2 className="h-5 w-5" aria-hidden="true" />
+                Speak Aloud
+              </Button>
+              <Button
+                size="lg"
+                variant="outline"
+                className="!bg-white/10 !text-white !border-white/30"
+                onClick={() => setShowLargeTextCard(false)}
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+                Close
+              </Button>
             </div>
           </div>
-
-          {camError && (
-            <p role="alert" className="text-sm text-red-600 font-medium">
-              {camError}
-            </p>
-          )}
-
-          {cameraActive && (
-            <div className="space-y-2">
-              <video
-                ref={videoRef}
-                playsInline
-                muted
-                className="w-full max-w-md rounded-2xl border border-slate-700 bg-black"
-              />
-              <p className="text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
-                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                Local mirror preview active — video is never recorded or uploaded.
-              </p>
-            </div>
-          )}
-        </Card>
+        )}
       </div>
     </AppShell>
   );

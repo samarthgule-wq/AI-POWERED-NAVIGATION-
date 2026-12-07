@@ -997,19 +997,19 @@ export function RoutePlannerPage() {
                       : 'red';
                 const profileAccent =
                   route.profile === 'SAFEST'
-                    ? 'from-[#12BFA5] to-[#25C9E8]'
+                    ? 'bg-emerald-600'
                     : route.profile === 'BALANCED'
-                      ? 'from-[#3867FF] to-[#8057F5]'
-                      : 'from-[#FF9B54] to-[#f59e0b]';
+                      ? 'bg-[#1D4ED8]'
+                      : 'bg-amber-500';
                 return (
                   <Card
                     key={route.id}
                     variant={isSelected ? 'elevated' : 'default'}
-                    className={`relative overflow-hidden space-y-4 transition-all ${
-                      isSelected ? 'ring-2 ring-[#3867FF] border-[#3867FF]' : 'hover:-translate-y-0.5'
+                    className={`relative overflow-hidden space-y-4 transition-colors ${
+                      isSelected ? 'ring-2 ring-[#1D4ED8] border-[#1D4ED8]' : 'hover:border-slate-400 dark:hover:border-slate-600'
                     }`}
                   >
-                    <div className={`h-1.5 -mx-5 -mt-5 mb-3 bg-gradient-to-r ${profileAccent}`} aria-hidden="true" />
+                    <div className={`h-1.5 -mx-5 -mt-5 mb-3 ${profileAccent}`} aria-hidden="true" />
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -1043,7 +1043,7 @@ export function RoutePlannerPage() {
                     <div className="space-y-1">
                       <div className="h-1.5 rounded-full bg-[var(--border-subtle)] overflow-hidden">
                         <div
-                          className={`h-full rounded-full bg-gradient-to-r ${profileAccent}`}
+                          className={`h-full rounded-full ${profileAccent}`}
                           style={{ width: `${Math.min(100, Math.max(8, route.accessibilityScore))}%` }}
                         />
                       </div>

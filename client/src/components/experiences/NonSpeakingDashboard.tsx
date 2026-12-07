@@ -6,6 +6,7 @@ import {
   Bus,
   Compass,
   Droplets,
+  Hand,
   HeartPulse,
   Hospital,
   MapPin,
@@ -277,9 +278,9 @@ export function NonSpeakingDashboard() {
   return (
     <div className="space-y-6" aria-label="Non-Speaking Communication-First Dashboard">
       {/* Header Banner */}
-      <div className="rounded-3xl border-2 border-[#12BFA5]/50 bg-gradient-to-r from-[#12BFA5]/14 via-[#25C9E8]/10 to-[#8057F5]/10 p-5 flex flex-wrap items-center justify-between gap-4">
+      <div className="rounded-2xl border border-emerald-600/40 bg-[var(--bg-surface)] p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">
         <div className="flex items-center gap-3.5">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#12BFA5] to-[#8057F5] text-white shadow-md">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-700 text-white">
             <MessageSquare className="h-6 w-6" aria-hidden="true" />
           </div>
           <div>
@@ -291,10 +292,16 @@ export function NonSpeakingDashboard() {
             </h2>
           </div>
         </div>
-        <Button variant="danger" size="md" onClick={() => navigate('/emergency')}>
-          <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-          6. Emergency Assistance
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="primary" size="md" onClick={() => navigate('/sign-language')}>
+            <Hand className="h-4 w-4" aria-hidden="true" />
+            Camera Communication Assistant
+          </Button>
+          <Button variant="danger" size="md" onClick={() => navigate('/emergency')}>
+            <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+            6. Emergency Assistance
+          </Button>
+        </div>
       </div>
 
       {/* Priority 4: One-Tap Quick Help Bar */}
@@ -676,9 +683,9 @@ export function NonSpeakingDashboard() {
                 role="tab"
                 aria-selected={picCategory === cat}
                 onClick={() => setPicCategory(cat)}
-                className={`min-h-[40px] rounded-xl px-4 py-1.5 text-sm font-bold cursor-pointer transition-all ${
+                className={`min-h-[40px] rounded-xl px-4 py-1.5 text-sm font-bold cursor-pointer transition-colors ${
                   picCategory === cat
-                    ? 'bg-gradient-to-r from-[#3867FF] to-[#8057F5] text-white shadow-sm'
+                    ? 'bg-[#1D4ED8] text-white'
                     : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                 }`}
               >
@@ -695,9 +702,9 @@ export function NonSpeakingDashboard() {
                   key={item.id}
                   type="button"
                   onClick={() => appendPictureToken(item.phraseToken)}
-                  className="elevated-card rounded-2xl p-4 flex flex-col items-center text-center gap-2 hover:border-[#3867FF] cursor-pointer transition-colors"
+                  className="elevated-card rounded-xl p-4 flex flex-col items-center text-center gap-2 hover:border-[#1D4ED8] cursor-pointer transition-colors"
                 >
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-[#3867FF]/15 to-[#8057F5]/15 text-[#3867FF]">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-600/10 text-[#1D4ED8]">
                     <Icon className="h-7 w-7" aria-hidden="true" />
                   </div>
                   <span className="font-bold text-sm">{item.label}</span>

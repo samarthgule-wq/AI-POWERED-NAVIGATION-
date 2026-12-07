@@ -11,6 +11,9 @@ import type {
   NavigationHistoryItem,
   ObstacleDetectionRecord,
   PublicUser,
+  PythonHandResponse,
+  PythonObstacleResponse,
+  PythonVisionStatus,
   ReportCategory,
   ReverseGeocodeResult,
   SavedDestination,
@@ -21,6 +24,7 @@ import type {
   UserPreferences,
   UserRole,
   VerificationStatus,
+  VisionAnalysisResult,
 } from '../types';
 
 function resolveApiBase(): string {
@@ -528,6 +532,32 @@ export const api = {
       };
     }) =>
       request<AssistantChatResponse>('/assistant/chat', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    analyzeVision: (payload: {
+      imageBase64: string;
+      mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+      mode: 'OBSTACLE_SCENE' | 'OTHER_PERSON_ACTION' | 'GESTURE_CONTEXT';
+      userConsentConfirmed: true;
+      localDetectionsSummary?: string;
+      recognizedGesture?: string;
+    }) =>
+      request<VisionAnalysisResult>('/assistant/vision', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+  },
+
+  vision: {
+    pythonStatus: () => request<PythonVisionStatus>('/vision/python-status'),
+    pythonObstacles: (payload: { imageBase64: string; specializedScan?: boolean }) =>
+      request<PythonObstacleResponse>('/vision/python-obstacles', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    pythonHands: (payload: { imageBase64: string; motionSpanX?: number }) =>
+      request<PythonHandResponse>('/vision/python-hands', {
         method: 'POST',
         body: JSON.stringify(payload),
       }),

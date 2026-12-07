@@ -9,8 +9,9 @@ import {
 } from 'react';
 import { getPageInfo, type ClientPageSection } from '../lib/pageRegistry';
 import { isSpeechRecognitionSupported, startWakeWordListener } from '../lib/speech';
+import { useAccessibility, useAccessibilityConfig } from './AccessibilityContext';
 import { useAuth } from './AuthContext';
-import type { AccessibilityMode, NaviStructuredAction } from '../types';
+import type { AccessibilityMode, AssistantPreferences, NaviStructuredAction } from '../types';
 
 export type AssistantStatus =
   | 'IDLE'
@@ -79,8 +80,10 @@ interface AssistantContextValue {
   wakeWordPaused: boolean;
   wakeWordSupported: boolean;
   wakeWordError: string | null;
+  micPermissionDenied: boolean;
   enableWakeWord: () => void;
   disableWakeWord: () => void;
+  setWakeWordPreferencePersistently: (enabled: boolean) => Promise<void>;
   togglePauseWakeWord: () => void;
   stopWakeListener: () => void;
   registerWakeHandler: (handler: ((command: string) => void) | null) => void;
@@ -119,8 +122,10 @@ const FALLBACK_ASSISTANT_CONTEXT: AssistantContextValue = {
   wakeWordPaused: false,
   wakeWordSupported: false,
   wakeWordError: null,
+  micPermissionDenied: false,
   enableWakeWord: NOOP,
   disableWakeWord: NOOP,
+  setWakeWordPreferencePersistently: NOOP_ASYNC,
   togglePauseWakeWord: NOOP,
   stopWakeListener: NOOP,
   registerWakeHandler: NOOP,
@@ -137,7 +142,9 @@ function makeCommandId(): string {
 }
 
 export function AssistantProvider({ children }: { children: ReactNode }) {
-  const { user } = useAuth();
+  const { user, updatePreferences } = useAuth();
+  const { preferences } = useAccessibility();
+  const config = useAccessibilityConfig();
   const [actionStatus, setActionStatus] = useState<AssistantStatus>('IDLE');
   const [statusDetail, setStatusDetail] = useState('NAVI Ready');
   const [highlightedNavRoute, setHighlightedNavRoute] = useState<string | null>(null);
@@ -154,7 +161,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
   const [wakeWordPaused, setWakeWordPaused] = useState(false);
   const [wakeWordError, setWakeWordError] = useState<string | null>(null);
+  const [micPermissionDenied, setMicPermissionDenied] = useState(false);
   const wakeWordSupported = isSpeechRecognitionSupported();
+  const autoInitUserIdRef = useRef<string | null>(null);
 
   const stopWakeRef = useRef<(() => void) | null>(null);
   const wakeHandlerRef = useRef<((command: string) => void) | null>(null);
@@ -296,6 +305,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       return;
     }
     setWakeWordError(null);
+    setMicPermissionDenied(false);
     setWakeWordPaused(false);
     setWakeWordEnabled(true);
     setActionStatus('LISTENING');
@@ -308,6 +318,38 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     setActionStatus('IDLE');
     setStatusDetail('Wake-word listener stopped');
   }, [stopWakeListener]);
+
+  const setWakeWordPreferencePersistently = useCallback(
+    async (enabled: boolean) => {
+      if (enabled) {
+        enableWakeWord();
+      } else {
+        disableWakeWord();
+      }
+      if (user) {
+        const currentAssistantPrefs: AssistantPreferences = {
+          naviEnabled: preferences.assistantPreferences?.naviEnabled ?? true,
+          wakeWordEnabled: enabled,
+          wakePhrase: preferences.assistantPreferences?.wakePhrase ?? 'Hey NAVI',
+          voiceLanguage: preferences.assistantPreferences?.voiceLanguage ?? 'en-US',
+          speechSpeed: preferences.assistantPreferences?.speechSpeed ?? 0.98,
+          voiceName: preferences.assistantPreferences?.voiceName ?? '',
+          cameraAssistanceEnabled: preferences.assistantPreferences?.cameraAssistanceEnabled ?? true,
+          allowGeminiVision: preferences.assistantPreferences?.allowGeminiVision ?? false,
+          gestureCommunicationEnabled:
+            preferences.assistantPreferences?.gestureCommunicationEnabled ?? true,
+          hapticAlerts: preferences.assistantPreferences?.hapticAlerts ?? true,
+          privacyConsentAccepted: preferences.assistantPreferences?.privacyConsentAccepted ?? false,
+        };
+        try {
+          await updatePreferences({ assistantPreferences: currentAssistantPrefs });
+        } catch {
+          // Non-blocking: local wake listener state stays responsive
+        }
+      }
+    },
+    [disableWakeWord, enableWakeWord, preferences.assistantPreferences, updatePreferences, user]
+  );
 
   const togglePauseWakeWord = useCallback(() => {
     if (!wakeWordEnabled) return;
@@ -353,9 +395,47 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     setStatusDetail('Action cancelled');
   }, []);
 
+  // Auto-initialize NAVI wake-word detection after user login when enabled in stored preferences
+  useEffect(() => {
+    if (!user) {
+      autoInitUserIdRef.current = null;
+      return;
+    }
+    const storedAssistantPrefs =
+      user.preferences.assistantPreferences ?? preferences.assistantPreferences;
+    const naviOn = storedAssistantPrefs?.naviEnabled ?? true;
+    const wakeOn = storedAssistantPrefs?.wakeWordEnabled ?? true;
+
+    // Respect explicit user OFF choice persistently across refreshes & logins
+    if (!naviOn || !wakeOn) {
+      if (wakeWordEnabled) {
+        stopWakeListener();
+      }
+      autoInitUserIdRef.current = user.id;
+      return;
+    }
+
+    if (autoInitUserIdRef.current !== user.id) {
+      autoInitUserIdRef.current = user.id;
+      if (wakeWordSupported && !config.isNonSpeaking && !config.isDeaf) {
+        enableWakeWord();
+      }
+    }
+  }, [
+    config.isDeaf,
+    config.isNonSpeaking,
+    enableWakeWord,
+    preferences.assistantPreferences,
+    stopWakeListener,
+    user,
+    wakeWordEnabled,
+    wakeWordSupported,
+  ]);
+
   // Manage continuous foreground Web Speech Recognition lifecycle only when user enables and unpauses it
   useEffect(() => {
-    if (!wakeWordEnabled || wakeWordPaused || !wakeWordSupported) {
+    const naviAllowed = preferences.assistantPreferences?.naviEnabled ?? true;
+    if (!wakeWordEnabled || wakeWordPaused || !wakeWordSupported || !naviAllowed) {
       if (stopWakeRef.current) {
         stopWakeRef.current();
         stopWakeRef.current = null;
@@ -363,7 +443,13 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    const voiceLang =
+      preferences.assistantPreferences?.voiceLanguage ||
+      (preferences.preferredLanguage === 'en' ? 'en-US' : preferences.preferredLanguage) ||
+      'en-US';
+
     const stopFn = startWakeWordListener({
+      lang: voiceLang,
       onWakePhrase: (commandText) => {
         wakeHandlerRef.current?.(commandText);
       },
@@ -373,8 +459,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
           setStatusDetail('Listening for "Hey NAVI"...');
         }
       },
-      onError: (msg) => {
+      onError: (msg, permissionDenied) => {
         setWakeWordError(msg);
+        setMicPermissionDenied(Boolean(permissionDenied));
         setWakeWordEnabled(false);
         setActionStatus('FAILED');
         setStatusDetail(msg);
@@ -388,7 +475,14 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         stopWakeRef.current = null;
       }
     };
-  }, [wakeWordEnabled, wakeWordPaused, wakeWordSupported]);
+  }, [
+    preferences.assistantPreferences?.naviEnabled,
+    preferences.assistantPreferences?.voiceLanguage,
+    preferences.preferredLanguage,
+    wakeWordEnabled,
+    wakeWordPaused,
+    wakeWordSupported,
+  ]);
 
   // Immediately stop active listening and clear pending actions if user signs out
   useEffect(() => {
@@ -438,8 +532,10 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         wakeWordPaused,
         wakeWordSupported,
         wakeWordError,
+        micPermissionDenied,
         enableWakeWord,
         disableWakeWord,
+        setWakeWordPreferencePersistently,
         togglePauseWakeWord,
         stopWakeListener,
         registerWakeHandler,
