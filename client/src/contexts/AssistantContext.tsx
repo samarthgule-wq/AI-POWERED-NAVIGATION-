@@ -137,6 +137,24 @@ const FALLBACK_ASSISTANT_CONTEXT: AssistantContextValue = {
 
 const AssistantContext = createContext<AssistantContextValue | null>(null);
 
+const GUEST_WAKE_STORAGE_KEY = 'naviguide_guest_wake_word';
+
+function readGuestWakePreference(): boolean {
+  try {
+    return localStorage.getItem(GUEST_WAKE_STORAGE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+function writeGuestWakePreference(enabled: boolean): void {
+  try {
+    localStorage.setItem(GUEST_WAKE_STORAGE_KEY, enabled ? 'on' : 'off');
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function makeCommandId(): string {
   return `navi-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -326,6 +344,10 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       } else {
         disableWakeWord();
       }
+      if (!user) {
+        writeGuestWakePreference(enabled);
+        return;
+      }
       if (user) {
         const currentAssistantPrefs: AssistantPreferences = {
           naviEnabled: preferences.assistantPreferences?.naviEnabled ?? true,
@@ -395,28 +417,28 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     setStatusDetail('Action cancelled');
   }, []);
 
-  // Auto-initialize NAVI wake-word detection after user login when enabled in stored preferences
+  // Auto-initialize NAVI wake-word detection for signed-in users or guests with saved local preference
   useEffect(() => {
-    if (!user) {
-      autoInitUserIdRef.current = null;
-      return;
-    }
-    const storedAssistantPrefs =
-      user.preferences.assistantPreferences ?? preferences.assistantPreferences;
+    const activeSessionKey = user ? user.id : 'guest';
+    const storedAssistantPrefs = user
+      ? user.preferences.assistantPreferences ?? preferences.assistantPreferences
+      : preferences.assistantPreferences;
     const naviOn = storedAssistantPrefs?.naviEnabled ?? true;
-    const wakeOn = storedAssistantPrefs?.wakeWordEnabled ?? true;
+    const wakeOn = user
+      ? storedAssistantPrefs?.wakeWordEnabled ?? true
+      : readGuestWakePreference() && (storedAssistantPrefs?.wakeWordEnabled ?? true);
 
-    // Respect explicit user OFF choice persistently across refreshes & logins
+    // Respect explicit user OFF choice persistently across refreshes & sessions
     if (!naviOn || !wakeOn) {
       if (wakeWordEnabled) {
         stopWakeListener();
       }
-      autoInitUserIdRef.current = user.id;
+      autoInitUserIdRef.current = activeSessionKey;
       return;
     }
 
-    if (autoInitUserIdRef.current !== user.id) {
-      autoInitUserIdRef.current = user.id;
+    if (autoInitUserIdRef.current !== activeSessionKey) {
+      autoInitUserIdRef.current = activeSessionKey;
       if (wakeWordSupported && !config.isNonSpeaking && !config.isDeaf) {
         enableWakeWord();
       }
@@ -484,17 +506,16 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     wakeWordSupported,
   ]);
 
-  // Immediately stop active listening and clear pending actions if user signs out
+  // Clear pending sensitive confirmations on sign-out while allowing guest wake-word preference
   useEffect(() => {
     if (!user) {
-      stopWakeListener();
       setPendingConfirmationState(null);
       setPendingRouteCommand(null);
       setPendingProfileCommand(null);
       setWalkthroughSections([]);
       setWalkthroughIndex(-1);
     }
-  }, [stopWakeListener, user]);
+  }, [user]);
 
   useEffect(() => {
     return () => {

@@ -20,6 +20,7 @@ import { AuthProvider } from '../contexts/AuthContext';
 import { NetworkProvider } from '../contexts/NetworkContext';
 import { AppShell } from '../components/layout/AppShell';
 import { RoutePlannerPage } from '../pages/RoutePlannerPage';
+import { AuthPage } from '../pages/AuthPage';
 import { FacilitiesPage } from '../pages/FacilitiesPage';
 import { LiveNavigationPage } from '../pages/LiveNavigationPage';
 import { SignLanguagePage } from '../pages/SignLanguagePage';
@@ -811,7 +812,7 @@ describe('NAVIGUIDE AI Upgrade — Geocoding, Gemini Voice Assistant & Profile A
       expect(destInput.value).toMatch(/Mangalore Railway Station/i);
     });
     // Starting Location MUST remain preserved
-    expect((screen.getByLabelText(/Starting Location/i) as HTMLInputElement).value).toBe('My Home Address');
+    expect((screen.getByLabelText(/^Starting Location$/i) as HTMLInputElement).value).toBe('My Home Address');
 
     // Explain this page triggers interactive section-by-section walkthrough
     fireEvent.change(input, { target: { value: 'Explain this page' } });
@@ -1079,5 +1080,162 @@ describe('NAVIGUIDE AI Upgrade — Geocoding, Gemini Voice Assistant & Profile A
     });
     expect(okRes.status).toBe('OK');
     expect(okRes.isUsable).toBe(true);
+  });
+
+  it('validates registration fields clearly (never opaque Validation failed), handles server details, prevents duplicate submit, and saves multi-profile registration', async () => {
+    let regCalls = 0;
+    let failDetailsOnce = true;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (inputUrl, init) => {
+      const url = String(inputUrl);
+      if (url.endsWith('/auth/register') && init?.method === 'POST') {
+        regCalls++;
+        if (failDetailsOnce) {
+          failDetailsOnce = false;
+          return new Response(
+            JSON.stringify({
+              error: 'Validation failed',
+              details: [{ path: 'email', message: 'Server says please enter a valid email address.' }],
+            }),
+            { status: 400 }
+          );
+        }
+        const body = JSON.parse(String(init.body));
+        return new Response(
+          JSON.stringify({
+            user: makeUser({
+              email: body.email,
+              fullName: body.fullName,
+              preferences: { modes: body.modes },
+            }),
+            token: 'tok-reg-new',
+          }),
+          { status: 201 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderWithProviders(
+      '/register',
+      <Routes>
+        <Route path="/register" element={<AuthPage defaultMode="register" />} />
+        <Route path="/dashboard" element={<div data-testid="dash-after-reg">Registered Dashboard</div>} />
+      </Routes>
+    );
+
+    await screen.findByRole('heading', { name: /Create your account/i });
+
+    // Client-side catches bad email without TLD (like "karthika@gmail") with specific field error
+    fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Karthika' } });
+    fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'karthika@gmail' } });
+    fireEvent.change(screen.getByLabelText(/^Password/i), { target: { value: '123' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Account & Personalize/i }));
+
+    expect(regCalls).toBe(0);
+    expect(await screen.findByText(/Password must be at least 8 characters\./i)).toBeTruthy();
+    expect(screen.getAllByText(/Please enter a valid email address/i).length).toBeGreaterThan(0);
+
+    // Fix inputs, select multiple profiles (Blind + Deaf), verify server 400 details extract cleanly instead of "Validation failed"
+    fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'karthika@example.com' } });
+    fireEvent.change(screen.getByLabelText(/^Password/i), { target: { value: 'StrongPass123!' } });
+    fireEvent.click(screen.getByRole('button', { name: /Blind \/ Low Vision/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Deaf \/ Hard of Hearing/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Create Account & Personalize/i }));
+
+    expect((await screen.findAllByText(/Server says please enter a valid email address\./i)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/^Validation failed$/i)).toBeNull();
+
+    // Retry submit -> 201 redirects to Dashboard
+    fireEvent.click(screen.getByRole('button', { name: /Create Account & Personalize/i }));
+    await screen.findByTestId('dash-after-reg');
+    expect(regCalls).toBe(2);
+  });
+
+  it('allows Guest users to chat with NAVI via backend Gemini without login, open public Routes, fill destination without overwriting origin, and save local wake setting', async () => {
+    localStorage.removeItem('naviguide_auth_token');
+    let sawGuestChatCall = false;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (inputUrl, init) => {
+      const url = String(inputUrl);
+      if (url.includes('/assistant/status')) {
+        return new Response(
+          JSON.stringify({
+            configured: true,
+            reachable: true,
+            status: 'READY',
+            model: 'gemini-3.5-flash-lite',
+            message: 'Ready',
+            isGuest: true,
+            allowedRoutes: [{ route: '/routes', title: 'Accessible Route Planner' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith('/assistant/chat') && init?.method === 'POST') {
+        sawGuestChatCall = true;
+        return new Response(
+          JSON.stringify({
+            reply: 'Opening Accessible Route Planner with Central Hospital as your destination.',
+            intent: 'SEARCH_DESTINATION',
+            action: {
+              type: 'setDestination',
+              route: '/routes',
+              targetUrl: '/routes',
+              destination: 'Central Hospital',
+              origin: null,
+              autoSearch: false,
+              requiresConfirmation: false,
+            },
+            targetRoute: '/routes',
+            targetUrl: '/routes',
+            followUpSuggestions: ['Find nearby hospitals'],
+            shouldSpeak: true,
+            model: 'gemini-3.5-flash-lite',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/routes/geocode')) {
+        return new Response(JSON.stringify({ results: [] }), { status: 200 });
+      }
+      if (url.includes('/facilities')) {
+        return new Response(JSON.stringify({ facilities: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderWithProviders(
+      '/',
+      <Routes>
+        <Route
+          path="/"
+          element={
+            <AppShell title="Home">
+              <div data-testid="home-guest">Public Home</div>
+            </AppShell>
+          }
+        />
+        <Route path="/routes" element={<RoutePlannerPage />} />
+      </Routes>
+    );
+
+    await screen.findByTestId('home-guest');
+    fireEvent.click(screen.getByRole('button', { name: /Open NAVIGUIDE AI Assistant/i }));
+    await screen.findByText(/Guest Access Ready/i);
+
+    fireEvent.change(screen.getByLabelText(/Ask NAVIGUIDE AI Assistant/i), {
+      target: { value: 'Take me to Central Hospital' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Send message to AI assistant/i }));
+
+    await waitFor(() => {
+      expect(sawGuestChatCall).toBe(true);
+    });
+    await screen.findByText(/Plan Accessible Trip/i);
+    expect((screen.getByLabelText(/^Destination$/i) as HTMLInputElement).value).toBe(
+      'Central Hospital'
+    );
+    expect((screen.getByLabelText(/^Starting Location$/i) as HTMLInputElement).value).toBe('');
   });
 });

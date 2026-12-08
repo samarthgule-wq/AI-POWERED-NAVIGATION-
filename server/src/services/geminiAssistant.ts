@@ -1,7 +1,7 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
 import { env } from '../config/env.js';
-import { AccessibilityMode, PublicUser } from '../types/domain.js';
+import { AccessibilityMode, PublicUser, UserPreferences } from '../types/domain.js';
 import { buildServerAccessibilityConfig } from './accessibilityConfig.js';
 import {
   ALLOWED_NAVI_ACTIONS,
@@ -58,7 +58,8 @@ export interface AssistantTurnInput {
   message: string;
   currentPath: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
-  user: PublicUser;
+  user: PublicUser | null;
+  guestModes?: AccessibilityMode[];
   uiState?: {
     hasOrigin?: boolean;
     originLabel?: string;
@@ -286,16 +287,53 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const MODEL_DEGRADED_TTL_MS = 180_000;
+const modelDegradedUntil = new Map<string, number>();
+
+export function clearGeminiModelDegradedCache(): void {
+  modelDegradedUntil.clear();
+}
+
 function getCandidateModels(preferredModel: string): string[] {
-  return [
+  const ordered = [
     ...new Set([
       preferredModel,
-      'gemini-3.5-flash',
       'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+      'gemini-3.5-flash',
       'gemini-3.8-flash',
-      'gemini-2.5-flash',
     ]),
   ];
+  const now = Date.now();
+  const healthy = ordered.filter((m) => (modelDegradedUntil.get(m) ?? 0) <= now);
+  const degraded = ordered.filter((m) => (modelDegradedUntil.get(m) ?? 0) > now);
+  return [...healthy, ...degraded];
+}
+
+function createAttemptSignal(
+  outerSignal: AbortSignal,
+  attemptTimeoutMs: number
+): { signal: AbortSignal; cleanup: () => void; timedOut: () => boolean } {
+  const controller = new AbortController();
+  let didTimeout = false;
+  const timer = setTimeout(() => {
+    didTimeout = true;
+    controller.abort();
+  }, attemptTimeoutMs);
+  const onOuterAbort = () => controller.abort();
+  if (outerSignal.aborted) {
+    controller.abort();
+  } else {
+    outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+  }
+  return {
+    signal: controller.signal,
+    timedOut: () => didTimeout,
+    cleanup: () => {
+      clearTimeout(timer);
+      outerSignal.removeEventListener('abort', onOuterAbort);
+    },
+  };
 }
 
 async function defaultGeminiHealthProbe(params: {
@@ -303,37 +341,47 @@ async function defaultGeminiHealthProbe(params: {
   model: string;
   abortSignal: AbortSignal;
 }): Promise<{ ok: true; usedModel: string }> {
-  const ai = new GoogleGenAI({ apiKey: params.apiKey });
-  const candidates = getCandidateModels(params.model);
-  let lastErr: unknown = null;
+  const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(
+    params.apiKey
+  )}`;
+  const res = await fetch(listUrl, {
+    method: 'GET',
+    signal: params.abortSignal,
+  });
 
-  for (const modelName of candidates) {
-    try {
-      await ai.models.generateContent({
-        model: modelName,
-        contents: 'OK',
-        config: {
-          maxOutputTokens: 8,
-          ...(modelName.includes('2.5')
-            ? { thinkingConfig: { thinkingBudget: 0 } }
-            : {}),
-          abortSignal: params.abortSignal,
-        },
-      });
-      return { ok: true, usedModel: modelName };
-    } catch (err) {
-      lastErr = err;
-      const classified = classifyGeminiUpstreamError(err);
-      const isTransientOrModel =
-        classified.code === 'MODEL_UNAVAILABLE' ||
-        classified.code === 'SERVER_ERROR';
-      if (isTransientOrModel && modelName !== candidates[candidates.length - 1]) {
-        continue;
-      }
-      throw classified;
-    }
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw classifyGeminiUpstreamError(
+      Object.assign(new Error(errText || `Gemini API returned HTTP ${res.status}`), {
+        status: res.status,
+      })
+    );
   }
-  throw classifyGeminiUpstreamError(lastErr);
+
+  const payload = (await res.json()) as {
+    models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+  };
+  const availableModels = new Set(
+    (payload.models ?? [])
+      .filter(
+        (m) =>
+          !m.supportedGenerationMethods ||
+          m.supportedGenerationMethods.includes('generateContent')
+      )
+      .map((m) => (m.name ?? '').replace(/^models\//, ''))
+      .filter(Boolean)
+  );
+
+  if (availableModels.has(params.model)) {
+    return { ok: true, usedModel: params.model };
+  }
+
+  throw new AssistantServiceError(
+    503,
+    'MODEL_UNAVAILABLE',
+    `Selected Gemini model (${params.model}) is unavailable for this API key. Recommended: gemini-3.5-flash-lite.`,
+    false
+  );
 }
 
 export async function verifyGeminiHealth(options?: {
@@ -372,7 +420,7 @@ export async function verifyGeminiHealth(options?: {
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10_000);
+  const timer = setTimeout(() => controller.abort(), 8_000);
   const probeFn = options?.probe ?? defaultGeminiHealthProbe;
 
   try {
@@ -436,7 +484,7 @@ async function defaultGeminiInvoker(params: {
       503,
       'MISSING_API_KEY',
       env.geminiModelMisconfigured
-        ? 'GEMINI_API_KEY is missing (check Render Environment Variables: put your key in GEMINI_API_KEY and set GEMINI_MODEL to gemini-3.5-flash).'
+        ? 'GEMINI_API_KEY is missing (check Render Environment Variables: put your key in GEMINI_API_KEY and set GEMINI_MODEL to gemini-3.5-flash-lite).'
         : 'Gemini AI assistant is not configured yet. Add GEMINI_API_KEY to the backend environment variables.',
       false
     );
@@ -447,9 +495,12 @@ async function defaultGeminiInvoker(params: {
 
   let lastErr: unknown = null;
   for (const modelName of candidateModels) {
-    // At most 1 controlled retry for transient 503/network on the primary model
-    const maxAttempts = modelName === params.model ? 2 : 1;
+    if (params.abortSignal.aborted) break;
+    const isLite = modelName.includes('lite');
+    const maxAttempts = modelName === params.model && isLite ? 2 : 1;
+    const attemptTimeoutMs = isLite ? 10_000 : 38_000;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const attemptCtrl = createAttemptSignal(params.abortSignal, attemptTimeoutMs);
       try {
         const response = await ai.models.generateContent({
           model: modelName,
@@ -536,7 +587,7 @@ async function defaultGeminiInvoker(params: {
               },
               required: ['reply', 'intent', 'actionType', 'followUpSuggestions'],
             },
-            abortSignal: params.abortSignal,
+            abortSignal: attemptCtrl.signal,
           },
         });
 
@@ -557,25 +608,34 @@ async function defaultGeminiInvoker(params: {
         if (
           classified.code === 'INVALID_API_KEY' ||
           classified.code === 'AUTHENTICATION_FAILURE' ||
-          classified.code === 'MISSING_API_KEY'
+          classified.code === 'MISSING_API_KEY' ||
+          params.abortSignal.aborted
         ) {
           throw classified;
         }
 
-        if (attempt < maxAttempts && (classified.code === 'SERVER_ERROR' || classified.code === 'NETWORK_FAILURE')) {
-          await sleep(350);
+        if (
+          attempt < maxAttempts &&
+          !attemptCtrl.timedOut() &&
+          (classified.code === 'SERVER_ERROR' || classified.code === 'NETWORK_FAILURE')
+        ) {
+          await sleep(300);
           continue;
         }
 
         const shouldFailoverModel =
           classified.code === 'MODEL_UNAVAILABLE' ||
           classified.code === 'SERVER_ERROR' ||
-          classified.code === 'QUOTA_EXCEEDED';
+          classified.code === 'QUOTA_EXCEEDED' ||
+          classified.code === 'NETWORK_FAILURE';
 
         if (shouldFailoverModel && modelName !== candidateModels[candidateModels.length - 1]) {
-          break; // try next model
+          modelDegradedUntil.set(modelName, Date.now() + MODEL_DEGRADED_TTL_MS);
+          break; // try next faster/available model cleanly
         }
         throw classified;
+      } finally {
+        attemptCtrl.cleanup();
       }
     }
   }
@@ -583,22 +643,49 @@ async function defaultGeminiInvoker(params: {
   throw classifyGeminiUpstreamError(lastErr);
 }
 
+function buildGuestPreferences(guestModes?: AccessibilityMode[]): UserPreferences {
+  const modes: AccessibilityMode[] =
+    guestModes && guestModes.length > 0 ? guestModes : ['STANDARD'];
+  const isBlind = modes.includes('BLIND') || modes.includes('VISUALLY_IMPAIRED');
+  const isDeaf = modes.includes('DEAF');
+  return {
+    modes,
+    voiceInstructions: isBlind ? true : !isDeaf,
+    highContrast: false,
+    largeText: false,
+    reducedMotion: false,
+    theme: 'light',
+    preferredLanguage: 'en',
+    alertVolume: 85,
+    avoidStairs: true,
+    avoidSteepSlopes: true,
+    preferRampsElevators: true,
+  };
+}
+
 function buildSystemInstruction(input: AssistantTurnInput): string {
-  const firstName = (input.user.fullName || 'Traveler').split(' ')[0];
-  const config = buildServerAccessibilityConfig(input.user.preferences);
+  const isAuthenticated = Boolean(input.user);
+  const firstName = input.user
+    ? (input.user.fullName || 'Traveler').split(' ')[0]
+    : 'Guest';
+  const role = input.user?.role ?? 'USER';
+  const effectivePrefs = input.user?.preferences ?? buildGuestPreferences(input.guestModes);
+  const config = buildServerAccessibilityConfig(effectivePrefs);
   const contextBlock = buildPageContextSummary(
     input.currentPath,
     config,
-    input.user.role
+    role,
+    isAuthenticated
   );
 
   const validRouteDocs = PAGE_REGISTRY.filter(
-    (p) => !p.requiresAdmin || input.user.role === 'ADMIN'
+    (p) => (!p.requiresAdmin || role === 'ADMIN') && (!p.requiresAuth || isAuthenticated)
   )
     .map((p) => `- ${p.route}: ${p.title} — ${p.description}`)
     .join('\n');
 
   const uiLines = [
+    `Session: ${isAuthenticated ? 'Signed-in user' : 'Guest visitor (public pages & navigation only — never expose private account data)'}`,
     `Speech Recognition supported: ${input.clientCapabilities?.speechRecognitionSupported ? 'yes' : 'no'}`,
     `Speech Synthesis supported: ${input.clientCapabilities?.speechSynthesisSupported ? 'yes' : 'no'}`,
     `GPS Permission: ${input.clientCapabilities?.geolocationPermission ?? 'unknown'}`,
@@ -613,7 +700,7 @@ function buildSystemInstruction(input: AssistantTurnInput): string {
     '1. NEVER invent routes, UI controls, scripts, or accessibility claims. Only use Registered Pages and Allowed Actions.',
     '2. DESTINATION RULE: If user asks to go/take me/navigate to a specific place (e.g. "Take me to City Centre Mall Mangaluru"), ALWAYS set actionType="setDestination", targetRoute="/routes", destination="<exact place name>", and keep origin UNTOUCHED (null). Never automatically set actionType="startNavigation" unless the user explicitly says "start live navigation" or "start walking".',
     '3. PAGE EXPLANATION RULE: If user asks "What is this page?" or "Explain this page", set actionType="explainCurrentPage", intent="EXPLAIN_PAGE", targetRoute=null, and explain the ACTUAL sections and controls of Current Page.',
-    '4. PAGE NAVIGATION RULE: Open /routes for navigation planning ("open navigation", "go to routes"), /navigate for active guidance, /vision for camera, /facilities for nearby places/hospitals, /settings for accessibility preferences, /emergency for SOS.',
+    '4. PAGE NAVIGATION RULE: Open /routes for navigation planning ("open navigation", "go to routes"), /navigate for active guidance, /vision for camera, /facilities for nearby places/hospitals, /settings for accessibility preferences. For private pages (/dashboard, /history, /emergency, /reports) when Guest, explain that signing in is required and target /auth.',
     '5. DESTINATION FIELD FOCUS: If user asks "Take me to the destination field", set actionType="focusDestinationField", targetRoute="/routes".',
     '6. SENSITIVE ACTIONS: For "logout", "updateAccessibilityProfile", or "openSOS", ALWAYS set requiresConfirmation=true and provide confirmationPrompt.',
     '7. ADAPT TO USER ACCESSIBILITY PROFILE: Never require microphone in NON_SPEAKING mode, never rely on audio-only cues in DEAF mode, prioritize clear spoken guidance in BLIND mode, and never promise a street is wheelchair accessible without verified OSM/community data.',
@@ -662,7 +749,8 @@ export async function processAssistantTurn(
     );
   }
 
-  const config = buildServerAccessibilityConfig(input.user.preferences);
+  const effectivePrefs = input.user?.preferences ?? buildGuestPreferences(input.guestModes);
+  const config = buildServerAccessibilityConfig(effectivePrefs);
   const systemInstruction = buildSystemInstruction(input);
 
   const historyContents = (input.history ?? []).slice(-10).map((turn) => ({
@@ -676,7 +764,7 @@ export async function processAssistantTurn(
   ];
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 22_000);
+  const timeout = setTimeout(() => controller.abort(), 48_000);
 
   let rawText: string;
   let usedModel = env.geminiModel;
@@ -761,8 +849,8 @@ export async function processAssistantTurn(
     targetRoute: requestedRoute,
     queryParam:
       actionType === 'setDestination' ? null : (aiData.queryParam ?? null),
-    isAuthenticated: true,
-    userRole: input.user.role,
+    isAuthenticated: Boolean(input.user),
+    userRole: input.user?.role ?? 'USER',
   });
 
   let finalReply = aiData.reply.trim();
@@ -803,7 +891,7 @@ export async function processAssistantTurn(
   const shouldSpeak =
     config.capabilities.spokenAlerts !== 'disabled' &&
     !config.activeDisabilities.includes('DEAF') &&
-    (input.user.preferences.voiceInstructions ||
+    (effectivePrefs.voiceInstructions ||
       config.activeDisabilities.includes('BLIND'));
 
   return {
@@ -839,6 +927,9 @@ async function defaultGeminiVisionInvoker(params: {
   let lastErr: unknown = null;
 
   for (const modelName of candidateModels) {
+    if (params.abortSignal.aborted) break;
+    const isLite = modelName.includes('lite');
+    const attemptCtrl = createAttemptSignal(params.abortSignal, isLite ? 12_000 : 28_000);
     try {
       const response = await ai.models.generateContent({
         model: modelName,
@@ -889,7 +980,7 @@ async function defaultGeminiVisionInvoker(params: {
             },
             required: ['description', 'observation', 'interpretationNote', 'confidenceLevel'],
           },
-          abortSignal: params.abortSignal,
+          abortSignal: attemptCtrl.signal,
         },
       });
 
@@ -909,19 +1000,23 @@ async function defaultGeminiVisionInvoker(params: {
       if (
         classified.code === 'INVALID_API_KEY' ||
         classified.code === 'AUTHENTICATION_FAILURE' ||
-        classified.code === 'MISSING_API_KEY'
+        classified.code === 'MISSING_API_KEY' ||
+        params.abortSignal.aborted
       ) {
         throw classified;
       }
       if (
         (classified.code === 'MODEL_UNAVAILABLE' ||
           classified.code === 'SERVER_ERROR' ||
-          classified.code === 'QUOTA_EXCEEDED') &&
+          classified.code === 'QUOTA_EXCEEDED' ||
+          classified.code === 'NETWORK_FAILURE') &&
         modelName !== candidateModels[candidateModels.length - 1]
       ) {
         continue;
       }
       throw classified;
+    } finally {
+      attemptCtrl.cleanup();
     }
   }
   throw classifyGeminiUpstreamError(lastErr);
@@ -990,7 +1085,7 @@ export async function analyzeSceneWithGemini(
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 18_000);
+  const timeout = setTimeout(() => controller.abort(), 36_000);
 
   let rawText: string;
   let usedModel = env.geminiModel;

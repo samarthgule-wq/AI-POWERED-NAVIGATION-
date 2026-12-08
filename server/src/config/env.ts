@@ -22,7 +22,7 @@ const rawGeminiModel = cleanEnvValue(process.env.GEMINI_MODEL);
 const safeGeminiModel =
   rawGeminiModel && VALID_GEMINI_MODEL_RE.test(rawGeminiModel)
     ? rawGeminiModel
-    : 'gemini-3.5-flash';
+    : 'gemini-3.5-flash-lite';
 const geminiModelMisconfigured = Boolean(
   rawGeminiModel && !VALID_GEMINI_MODEL_RE.test(rawGeminiModel)
 );

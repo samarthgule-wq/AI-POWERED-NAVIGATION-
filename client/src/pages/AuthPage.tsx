@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -15,6 +15,8 @@ import {
 import type { AccessibilityMode } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { useAccessibility } from '../contexts/AccessibilityContext';
+import { ApiError } from '../lib/api';
+import { validateLoginInput, validateRegistrationInput } from '../lib/validation';
 import { AiAssistantWidget } from '../components/assistant/AiAssistantWidget';
 import { NaviGuideLogo } from '../components/brand/NaviGuideLogo';
 import { Button, Card, FieldLabel, Input } from '../components/ui/Primitives';
@@ -77,8 +79,12 @@ export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }
   const [fullName, setFullName] = useState('');
   const [regModes, setRegModes] = useState<AccessibilityMode[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<Record<'fullName' | 'email' | 'password', string>>
+  >({});
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   const { login, register } = useAuth();
   const { announce } = useAccessibility();
@@ -111,25 +117,24 @@ export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setError(null);
-    setSuccessMsg(null);
-    if (!email.includes('@')) {
-      setError('Please enter a valid email address.');
-      return;
-    }
-    if (password.length < 8) {
-      setError('Password must be at least 8 characters.');
-      return;
-    }
-    if (mode === 'register' && fullName.trim().length < 2) {
-      setError('Please enter your full name.');
-      return;
-    }
+    if (submittingRef.current || submitting) return;
 
-    setSubmitting(true);
-    try {
-      if (mode === 'login') {
-        const loggedUser = await login(email, password);
+    setError(null);
+    setFieldErrors({});
+    setSuccessMsg(null);
+
+    if (mode === 'login') {
+      const check = validateLoginInput({ email, password });
+      if (!check.valid) {
+        setFieldErrors(check.fieldErrors);
+        setError(check.summaryError);
+        return;
+      }
+
+      submittingRef.current = true;
+      setSubmitting(true);
+      try {
+        const loggedUser = await login(check.sanitized.email, check.sanitized.password);
         const isDeafOnly =
           loggedUser.preferences.modes.includes('DEAF') &&
           !loggedUser.preferences.modes.includes('BLIND');
@@ -138,24 +143,59 @@ export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }
           speak: !isDeafOnly && loggedUser.preferences.voiceInstructions,
         });
         navigate(loggedUser.onboarded ? from : '/onboarding', { replace: true });
-      } else {
-        const hasChosen = regModes.length > 0;
-        const initialModes: AccessibilityMode[] = hasChosen ? regModes : ['STANDARD'];
-        const skipped = !hasChosen || regModes.includes('STANDARD');
-        const newUser = await register(email, password, fullName, {
-          modes: initialModes,
+      } catch (err) {
+        if (err instanceof ApiError && err.fieldErrors) {
+          setFieldErrors(err.fieldErrors);
+        }
+        const msg = err instanceof Error ? err.message : 'Sign in failed.';
+        setError(msg);
+        announce(msg, { speak: false });
+      } finally {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    const regCheck = validateRegistrationInput({
+      email,
+      password,
+      fullName,
+      modes: regModes,
+    });
+    if (!regCheck.valid) {
+      setFieldErrors(regCheck.fieldErrors);
+      setError(regCheck.summaryError);
+      return;
+    }
+
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      const hasChosen = regModes.length > 0;
+      const skipped = !hasChosen || regModes.includes('STANDARD');
+      const newUser = await register(
+        regCheck.sanitized.email,
+        regCheck.sanitized.password,
+        regCheck.sanitized.fullName,
+        {
+          modes: regCheck.sanitized.modes,
           onboarded: true,
           onboardingStatus: skipped ? 'SKIPPED' : 'COMPLETED',
-        });
-        setSuccessMsg(`Account created for ${newUser.fullName}. Opening your personalized workspace...`);
-        announce(`Account created for ${newUser.fullName}. Loading your personalized dashboard.`);
-        navigate('/dashboard', { replace: true });
-      }
+        }
+      );
+      setSuccessMsg(`Account created for ${newUser.fullName}. Opening your personalized workspace...`);
+      announce(`Account created for ${newUser.fullName}. Loading your personalized dashboard.`);
+      navigate('/dashboard', { replace: true });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Authentication failed.';
+      if (err instanceof ApiError && err.fieldErrors) {
+        setFieldErrors(err.fieldErrors);
+      }
+      const msg = err instanceof Error ? err.message : 'Registration failed.';
       setError(msg);
       announce(msg, { speak: false });
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
@@ -249,6 +289,7 @@ export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }
                 onClick={() => {
                   setMode('login');
                   setError(null);
+                  setFieldErrors({});
                   setSuccessMsg(null);
                 }}
                 className={`min-h-[44px] rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
@@ -266,6 +307,7 @@ export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }
                 onClick={() => {
                   setMode('register');
                   setError(null);
+                  setFieldErrors({});
                   setSuccessMsg(null);
                 }}
                 className={`min-h-[44px] rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
@@ -311,12 +353,23 @@ export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }
                       type="text"
                       required
                       value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
+                      onChange={(e) => {
+                        setFullName(e.target.value);
+                        if (fieldErrors.fullName) {
+                          setFieldErrors((prev) => ({ ...prev, fullName: undefined }));
+                        }
+                      }}
                       placeholder="Alex Rivera"
                       className="pl-10"
-                      aria-invalid={Boolean(error && fullName.trim().length < 2)}
+                      aria-invalid={Boolean(fieldErrors.fullName)}
+                      aria-describedby={fieldErrors.fullName ? 'auth-fullname-err' : undefined}
                     />
                   </div>
+                  {fieldErrors.fullName && (
+                    <p id="auth-fullname-err" className="mt-1 text-xs font-semibold text-red-700 dark:text-red-300">
+                      {fieldErrors.fullName}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -381,12 +434,24 @@ export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }
                     type="email"
                     required
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (fieldErrors.email) {
+                        setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                      }
+                    }}
                     placeholder="you@example.com"
                     className="pl-10"
                     autoComplete="email"
+                    aria-invalid={Boolean(fieldErrors.email)}
+                    aria-describedby={fieldErrors.email ? 'auth-email-err' : undefined}
                   />
                 </div>
+                {fieldErrors.email && (
+                  <p id="auth-email-err" className="mt-1 text-xs font-semibold text-red-700 dark:text-red-300">
+                    {fieldErrors.email}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -403,10 +468,17 @@ export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }
                     type={showPassword ? 'text' : 'password'}
                     required
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (fieldErrors.password) {
+                        setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                      }
+                    }}
                     placeholder="••••••••"
                     className="pl-10 pr-12"
                     autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    aria-invalid={Boolean(fieldErrors.password)}
+                    aria-describedby={fieldErrors.password ? 'auth-password-err' : undefined}
                   />
                   <button
                     type="button"
@@ -422,6 +494,11 @@ export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }
                     )}
                   </button>
                 </div>
+                {fieldErrors.password && (
+                  <p id="auth-password-err" className="mt-1 text-xs font-semibold text-red-700 dark:text-red-300">
+                    {fieldErrors.password}
+                  </p>
+                )}
               </div>
 
               <Button type="submit" className="w-full" size="lg" disabled={submitting}>

@@ -111,7 +111,7 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
   {
     route: '/routes',
     title: 'Accessible Route Planner',
-    requiresAuth: true,
+    requiresAuth: false,
     summary:
       'Search any location worldwide using OpenStreetMap autocomplete or map pin selection, and compare Safest, Balanced, and Fastest pedestrian routes.',
     steps: [
@@ -145,7 +145,7 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
   {
     route: '/navigate',
     title: 'Live Navigation',
-    requiresAuth: true,
+    requiresAuth: false,
     summary:
       'Turn-by-turn guidance with remaining distance, ETA, live GPS tracking, off-route recalculation, and obstacle rerouting.',
     steps: [
@@ -172,7 +172,7 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
   {
     route: '/vision',
     title: 'AI Vision Assistant',
-    requiresAuth: true,
+    requiresAuth: false,
     summary:
       'On-device TensorFlow.js camera obstacle scanner with left/center/right cues and spoken or visual warnings.',
     steps: ['Press Start Camera to scan surroundings locally; frames stay in your browser.'],
@@ -192,7 +192,7 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
   {
     route: '/facilities',
     title: 'Nearby Accessible Places',
-    requiresAuth: true,
+    requiresAuth: false,
     summary:
       'Find nearby hospitals, pharmacies, public and accessible toilets, bus stops, railways, colleges, and restaurants with honest accessibility tags.',
     steps: [
@@ -214,7 +214,7 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
   {
     route: '/sign-language',
     title: 'Camera Communication & Sign Assistant',
-    requiresAuth: true,
+    requiresAuth: false,
     summary: 'Camera Communication Assistant for supported hand gestures, editable text-to-speech, quick phrases, and sign cards.',
     steps: ['Start Camera to recognize supported gestures, edit and speak phrases aloud, or tap quick communication cards.'],
     sections: [
@@ -276,7 +276,7 @@ export const CLIENT_PAGE_REGISTRY: ClientPageInfo[] = [
   {
     route: '/settings',
     title: 'Profile & Settings',
-    requiresAuth: true,
+    requiresAuth: false,
     summary:
       'Edit accessibility profiles, visual/audio/vibration alert settings, contrast, text size, permissions, and password.',
     steps: [
@@ -448,7 +448,7 @@ export function resolveSafeOfflineAssistantCommand(
     };
   }
 
-  if (auth.isAuthenticated && /\b(focus destination|destination box|destination field|where do i type)\b/i.test(trimmed)) {
+  if (/\b(focus destination|destination box|destination field|where do i type)\b/i.test(trimmed)) {
     return {
       reply: 'Opening Route Planner and focusing the Destination field.',
       targetUrl: '/routes',
@@ -460,64 +460,62 @@ export function resolveSafeOfflineAssistantCommand(
     };
   }
 
-  if (auth.isAuthenticated) {
-    const startLocMatch = trimmed.match(
-      /(?:set|change|use)\s+(?:my\s+)?(?:starting location|start point|origin)\s+(?:to\s+)?(.+)/i
-    );
-    if (startLocMatch && startLocMatch[1].trim().length >= 2) {
-      const origin = startLocMatch[1].trim().replace(/[.!?]+$/, '');
-      const normalizedOrigin = /\b(gps|current location|my location)\b/i.test(origin) ? 'CURRENT_GPS' : origin;
-      return {
-        reply:
-          normalizedOrigin === 'CURRENT_GPS'
-            ? 'Opening Route Planner to use your current GPS as Starting Location.'
-            : `Opening Route Planner and setting your Starting Location to ${origin}.`,
+  const startLocMatch = trimmed.match(
+    /(?:set|change|use)\s+(?:my\s+)?(?:starting location|start point|origin)\s+(?:to\s+)?(.+)/i
+  );
+  if (startLocMatch && startLocMatch[1].trim().length >= 2) {
+    const origin = startLocMatch[1].trim().replace(/[.!?]+$/, '');
+    const normalizedOrigin = /\b(gps|current location|my location)\b/i.test(origin) ? 'CURRENT_GPS' : origin;
+    return {
+      reply:
+        normalizedOrigin === 'CURRENT_GPS'
+          ? 'Opening Route Planner to use your current GPS as Starting Location.'
+          : `Opening Route Planner and setting your Starting Location to ${origin}.`,
+      targetUrl: '/routes',
+      action: {
+        type: 'setStartingLocation',
+        route: '/routes',
         targetUrl: '/routes',
-        action: {
-          type: 'setStartingLocation',
-          route: '/routes',
-          targetUrl: '/routes',
-          origin: normalizedOrigin,
-        },
-      };
-    }
+        origin: normalizedOrigin,
+      },
+    };
+  }
 
-    const destMatch = trimmed.match(
-      /(?:take me to|go to|navigate to|find route to|route to|directions to|set destination to|search destination)\s+(.+)/i
-    );
-    if (
-      destMatch &&
-      destMatch[1].trim().length >= 2 &&
-      !/^(home|login|sign in|register|create account|dashboard|routes|route planner|settings|preferences|camera|vision|emergency|sos|facilities|nearby|reports|history|sign language|admin)$/i.test(
-        destMatch[1].trim()
-      )
-    ) {
-      const destination = destMatch[1].trim().replace(/[.!?]+$/, '');
-      const autoStart = /\bstart navigation\b/i.test(trimmed);
-      return {
-        reply: `Opening Route Planner and filling "${destination}" into your Destination field.`,
+  const destMatch = trimmed.match(
+    /(?:take me to|go to|navigate to|find route to|route to|directions to|set destination to|search destination)\s+(.+)/i
+  );
+  if (
+    destMatch &&
+    destMatch[1].trim().length >= 2 &&
+    !/^(home|login|sign in|register|create account|dashboard|routes|route planner|settings|preferences|camera|vision|emergency|sos|facilities|nearby|reports|history|sign language|admin)$/i.test(
+      destMatch[1].trim()
+    )
+  ) {
+    const destination = destMatch[1].trim().replace(/[.!?]+$/, '');
+    const autoStart = /\bstart navigation\b/i.test(trimmed);
+    return {
+      reply: `Opening Route Planner and filling "${destination}" into your Destination field.`,
+      targetUrl: '/routes',
+      action: {
+        type: 'setDestination',
+        route: '/routes',
         targetUrl: '/routes',
-        action: {
-          type: 'setDestination',
-          route: '/routes',
-          targetUrl: '/routes',
-          destination,
-          autoSearch: autoStart,
-        },
-      };
-    }
+        destination,
+        autoSearch: autoStart,
+      },
+    };
+  }
 
-    if (/\bstart navigation\b/i.test(trimmed)) {
-      return {
-        reply: 'Preparing to start turn-by-turn navigation for your selected route.',
+  if (/\bstart navigation\b/i.test(trimmed)) {
+    return {
+      reply: 'Preparing to start turn-by-turn navigation for your selected route.',
+      targetUrl: '/navigate',
+      action: {
+        type: 'startNavigation',
+        route: '/navigate',
         targetUrl: '/navigate',
-        action: {
-          type: 'startNavigation',
-          route: '/navigate',
-          targetUrl: '/navigate',
-        },
-      };
-    }
+      },
+    };
   }
 
   const intentRoutes: Array<{

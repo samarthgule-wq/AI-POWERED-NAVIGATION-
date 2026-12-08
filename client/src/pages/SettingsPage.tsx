@@ -341,6 +341,12 @@ export function SettingsPage() {
         });
       } else {
         setPreferencesLocal(form);
+        try {
+          const wakeOn = form.assistantPreferences?.wakeWordEnabled ?? true;
+          localStorage.setItem('naviguide_guest_wake_word', wakeOn ? 'on' : 'off');
+        } catch {
+          // ignore
+        }
         setHasUnsavedChanges(false);
         setIsEditingProfiles(false);
         setSavedMsg('Accessibility settings saved locally on this browser.');
@@ -897,7 +903,7 @@ export function SettingsPage() {
                 checked={assistantPrefs.wakeWordEnabled}
                 onChange={(v) => updateAssistantPref('wakeWordEnabled', v)}
                 label="Wake Phrase Detection (&ldquo;Hey NAVI&rdquo;)"
-                description="Listens locally in browser foreground when signed in and microphone permission is granted."
+                description="Listens locally in browser foreground while microphone permission is granted."
               />
               <ToggleSwitch
                 id="set-camera-assist"

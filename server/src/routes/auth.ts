@@ -32,17 +32,24 @@ const accessibilityModeEnum = z.enum([
 ]);
 
 const registerSchema = z.object({
-  email: z.string().email('Please enter a valid email address'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
-  fullName: z.string().min(2, 'Please enter your full name').max(80),
-  modes: z.array(accessibilityModeEnum).min(1).optional(),
+  email: z.string().trim().email('Please enter a valid email address (e.g. name@example.com).'),
+  password: z
+    .string()
+    .min(8, 'Password must be at least 8 characters.')
+    .max(128, 'Password must be 128 characters or fewer.'),
+  fullName: z
+    .string()
+    .trim()
+    .min(2, 'Full name must be at least 2 characters.')
+    .max(80, 'Full name must be 80 characters or fewer.'),
+  modes: z.array(accessibilityModeEnum).optional(),
   onboarded: z.boolean().optional(),
   onboardingStatus: z.enum(['PENDING', 'COMPLETED', 'SKIPPED']).optional(),
 });
 
 const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(1),
+  email: z.string().trim().email('Please enter a valid email address.'),
+  password: z.string().min(1, 'Please enter your password.'),
 });
 
 const preferencesSchema = z.object({
@@ -165,13 +172,15 @@ router.post('/register', authLimiter, async (req, res, next) => {
     const db = getDb();
     const existing = await db.findUserByEmail(data.email);
     if (existing) {
-      throw new HttpError(409, 'An account with this email already exists.');
+      throw new HttpError(409, 'An account with this email already exists. Please sign in instead.');
     }
+    const normalizedModes =
+      data.modes && data.modes.length > 0 ? data.modes : (['STANDARD'] as const);
     const user = await db.createUser({
       email: data.email,
       password: data.password,
       fullName: data.fullName,
-      modes: data.modes,
+      modes: [...normalizedModes],
       onboarded: data.onboarded,
       onboardingStatus: data.onboardingStatus,
     });

@@ -47,16 +47,22 @@ export class ApiError extends Error {
   status: number;
   code?: string;
   retryable: boolean;
+  fieldErrors?: Record<string, string>;
 
   constructor(
     message: string,
     status: number,
-    options?: { code?: string; retryable?: boolean }
+    options?: {
+      code?: string;
+      retryable?: boolean;
+      fieldErrors?: Record<string, string>;
+    }
   ) {
     super(message);
     this.status = status;
     this.code = options?.code;
     this.retryable = Boolean(options?.retryable);
+    this.fieldErrors = options?.fieldErrors;
   }
 }
 
@@ -111,16 +117,46 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!res.ok) {
+    const fieldErrors: Record<string, string> = {};
+    const detailMessages: string[] = [];
+    if (Array.isArray(data.details)) {
+      for (const item of data.details) {
+        if (item && typeof item === 'object') {
+          const path = typeof (item as { path?: unknown }).path === 'string'
+            ? (item as { path: string }).path
+            : '';
+          const msg = typeof (item as { message?: unknown }).message === 'string'
+            ? (item as { message: string }).message
+            : '';
+          if (msg) {
+            detailMessages.push(msg);
+            if (path && !fieldErrors[path]) {
+              fieldErrors[path] = msg;
+            }
+          }
+        }
+      }
+    }
+
+    const rawError =
+      typeof data.error === 'string' && data.error ? data.error : '';
     const errorMsg =
-      typeof data.error === 'string' && data.error
-        ? data.error
-        : `Request failed (${res.status})`;
+      rawError && rawError !== 'Validation failed'
+        ? rawError
+        : detailMessages.length > 0
+          ? detailMessages.join(' ')
+          : rawError || `Request failed (${res.status})`;
+
     const code = typeof data.code === 'string' ? data.code : undefined;
     const retryable =
       typeof data.retryable === 'boolean'
         ? data.retryable
         : res.status === 429 || res.status >= 502;
-    throw new ApiError(errorMsg, res.status, { code, retryable });
+    throw new ApiError(errorMsg, res.status, {
+      code,
+      retryable,
+      fieldErrors: Object.keys(fieldErrors).length > 0 ? fieldErrors : undefined,
+    });
   }
   return data as T;
 }
@@ -509,6 +545,7 @@ export const api = {
       request<
         GeminiHealthStatus & {
           assistantName?: string;
+          isGuest?: boolean;
           envKeyPresent?: boolean;
           allowedActions?: string[];
           allowedRoutes: Array<{ route: string; title: string }>;
@@ -518,6 +555,7 @@ export const api = {
       message: string;
       currentPath: string;
       history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+      guestModes?: AccessibilityMode[];
       uiState?: {
         hasOrigin?: boolean;
         originLabel?: string;

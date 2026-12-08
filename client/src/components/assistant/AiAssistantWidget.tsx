@@ -27,7 +27,7 @@ import {
 } from '../../contexts/AccessibilityContext';
 import { useAssistant, type AssistantStatus } from '../../contexts/AssistantContext';
 import { ApiError, api } from '../../lib/api';
-import { triggerDeviceVibration, VIBRATION_PATTERNS } from '../../lib/alertEngine';
+import { triggerDeviceVibration } from '../../lib/alertEngine';
 import { getGeolocationPermissionState } from '../../lib/geo';
 import {
   getPageInfo,
@@ -208,17 +208,17 @@ export function AiAssistantWidget() {
   // Fetch verified Gemini backend status when dialog opens or auth state changes
   const refreshGeminiHealth = useCallback(async (forceRefresh = false) => {
     try {
-      if (user) {
-        const res = await api.assistant.status(forceRefresh);
-        setGeminiHealth(res);
-      } else {
+      const res = await api.assistant.status(forceRefresh);
+      setGeminiHealth(res);
+    } catch {
+      try {
         const res = await api.assistant.health(forceRefresh);
         setGeminiHealth(res);
+      } catch {
+        // Do not fail widget render if status probe fails transiently
       }
-    } catch {
-      // Do not fail widget render if status probe fails transiently
     }
-  }, [user]);
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
@@ -541,36 +541,6 @@ export function AiAssistantWidget() {
       const nextHistory = [...messages, userTurn];
       setMessages(nextHistory);
 
-      // If user is signed out, NEVER call authenticated backend or bypass protected routes
-      if (!user) {
-        const localRes = resolveSafeOfflineAssistantCommand(
-          clean,
-          location.pathname,
-          { isAuthenticated: false, role: null }
-        );
-        const actionNote = executeStructuredAction(localRes.action, localRes.targetUrl);
-        const replyTurn: ChatTurn = {
-          id: `a-${Date.now() + 1}`,
-          role: 'assistant',
-          content: localRes.reply,
-          targetUrl: localRes.targetUrl,
-          targetLabel: localRes.targetUrl
-            ? getPageInfo(localRes.targetUrl)?.title ?? localRes.targetUrl
-            : localRes.requiresSignIn
-              ? 'Sign In / Create Account'
-              : null,
-          requiresSignIn: localRes.requiresSignIn,
-          actionSummary: actionNote,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        };
-        setMessages((prev) => [...prev, replyTurn]);
-        if (config.isDeaf && config.vibrationAlerts === 'enabled') {
-          triggerDeviceVibration([...VIBRATION_PATTERNS.ROUTE_CHANGE]);
-        }
-        speakAssistantReply(localRes.reply);
-        return;
-      }
-
       setThinking(true);
       try {
         const geoPerm = await getGeolocationPermissionState();
@@ -581,6 +551,7 @@ export function AiAssistantWidget() {
             role: m.role,
             content: m.content,
           })),
+          guestModes: !user ? preferences.modes : undefined,
           clientCapabilities: {
             speechRecognitionSupported: speechRecSupported,
             speechSynthesisSupported: ttsSupported,
@@ -592,7 +563,7 @@ export function AiAssistantWidget() {
         const rawTarget = apiRes.action?.targetUrl ?? apiRes.action?.route ?? apiRes.targetUrl;
         const navCheck = validateClientRouteTarget(rawTarget, {
           isAuthenticated: Boolean(user),
-          role: user.role,
+          role: user?.role ?? null,
         });
 
         const verifiedTargetUrl = navCheck.valid ? navCheck.navigateTo : null;
@@ -601,13 +572,18 @@ export function AiAssistantWidget() {
           : null;
 
         const actionSummary = executeStructuredAction(apiRes.action, verifiedTargetUrl);
+        const requiresSignIn = !user && !navCheck.valid && navCheck.navigateTo === '/auth';
 
         const assistantTurn: ChatTurn = {
           id: `a-${Date.now() + 1}`,
           role: 'assistant',
-          content: apiRes.reply,
+          content:
+            requiresSignIn && navCheck.reason
+              ? `${apiRes.reply} (${navCheck.reason})`
+              : apiRes.reply,
           targetUrl: verifiedTargetUrl,
           targetLabel: verifiedLabel,
+          requiresSignIn,
           actionSummary,
           suggestions: apiRes.followUpSuggestions,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -640,7 +616,11 @@ export function AiAssistantWidget() {
           location.pathname,
           { isAuthenticated: Boolean(user), role: user?.role ?? null }
         );
-        if (safeLocal.targetUrl || safeLocal.action?.type === 'explainCurrentPage') {
+        if (
+          safeLocal.targetUrl ||
+          safeLocal.action?.type === 'explainCurrentPage' ||
+          safeLocal.requiresSignIn
+        ) {
           const label = safeLocal.targetUrl
             ? getPageInfo(safeLocal.targetUrl)?.title ?? safeLocal.targetUrl
             : 'Current Page Walkthrough';
@@ -649,9 +629,12 @@ export function AiAssistantWidget() {
             {
               id: `a-fallback-${Date.now()}`,
               role: 'assistant',
-              content: `Gemini AI is currently unavailable. You can retry above or use the offline shortcut for ${label}:`,
+              content: safeLocal.requiresSignIn
+                ? safeLocal.reply
+                : `Gemini AI is currently unavailable. You can retry above or use the offline shortcut for ${label}:`,
               targetUrl: safeLocal.targetUrl,
               targetLabel: label,
+              requiresSignIn: safeLocal.requiresSignIn,
               timestamp: new Date().toLocaleTimeString([], {
                 hour: '2-digit',
                 minute: '2-digit',
@@ -939,7 +922,7 @@ export function AiAssistantWidget() {
                           : geminiHealth.status.replace(/_/g, ' ')}
                       </Badge>
                     )}
-                    {!user && <Badge tone="amber">Sign in for Gemini AI</Badge>}
+                    {!user && <Badge tone="blue">Guest Access Ready</Badge>}
                   </div>
                 </div>
 
@@ -952,7 +935,7 @@ export function AiAssistantWidget() {
                     <button
                       type="button"
                       onClick={() => executeSafeNavigate('/settings')}
-                      className="font-bold text-[#3867FF] underline cursor-pointer"
+                      className="font-bold text-[#1D4ED8] underline cursor-pointer"
                     >
                       Open Settings
                     </button>
@@ -963,12 +946,12 @@ export function AiAssistantWidget() {
                       <button
                         type="button"
                         onClick={() => void setWakeWordPreferencePersistently(!wakeWordEnabled)}
-                        disabled={!wakeWordSupported || !user}
+                        disabled={!wakeWordSupported}
                         aria-pressed={wakeWordEnabled}
                         className={clsx(
                           'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
                           wakeWordEnabled && !wakeWordPaused
-                            ? 'bg-[#12BFA5]/15 border-[#12BFA5] text-[#0D9488] dark:text-[#5EEAD4]'
+                            ? 'bg-emerald-50 border-emerald-500 text-emerald-900 dark:bg-emerald-950/60 dark:border-emerald-500 dark:text-emerald-200'
                             : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)]'
                         )}
                       >
@@ -984,7 +967,7 @@ export function AiAssistantWidget() {
                           type="button"
                           onClick={togglePauseWakeWord}
                           aria-label={wakeWordPaused ? 'Resume wake-word listening' : 'Mute wake-word listening'}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-semibold hover:border-[#3867FF] cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-semibold hover:border-[#1D4ED8] cursor-pointer"
                         >
                           {wakeWordPaused ? (
                             <>
@@ -997,34 +980,32 @@ export function AiAssistantWidget() {
                           )}
                         </button>
                       )}
-                      {micPermissionDenied && user && (
+                      {micPermissionDenied && (
                         <button
                           type="button"
                           onClick={() => enableWakeWord()}
-                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300 cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-950 dark:bg-amber-950/60 dark:text-amber-100 cursor-pointer"
                         >
                           Retry Mic
                         </button>
                       )}
                     </div>
                     <span className="text-[10px] text-[var(--text-secondary)]">
-                      {!user
-                        ? 'Sign in to enable voice wake'
-                        : !wakeWordSupported
-                          ? 'Use mic/text below'
-                          : 'Active tab only (not background/locked)'}
+                      {!wakeWordSupported
+                        ? 'Use mic/text below'
+                        : 'Active tab only (not background/locked)'}
                     </span>
                   </div>
                 )}
 
                 {wakeWordError && (
-                  <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
+                  <p className="text-[11px] text-amber-950 bg-amber-50 border border-amber-300 rounded-lg px-2 py-1 dark:bg-amber-950/60 dark:border-amber-700 dark:text-amber-100 font-medium">
                     {wakeWordError}
                   </p>
                 )}
 
                 {geminiHealth?.status && geminiHealth.status !== 'READY' && (
-                  <div className="rounded-xl bg-amber-500/12 border border-amber-500/30 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+                  <div className="rounded-xl bg-amber-50 border border-amber-400 px-2.5 py-1.5 text-[11px] text-amber-950 dark:bg-amber-950/70 dark:border-amber-600 dark:text-amber-100 flex items-center justify-between gap-2 font-medium">
                     <span>{geminiHealth.message}</span>
                     <button
                       type="button"

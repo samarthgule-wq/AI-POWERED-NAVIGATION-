@@ -140,7 +140,7 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
     route: '/routes',
     aliases: ['route planner', 'routes', 'navigation', 'directions', 'search destination', 'plan route'],
     title: 'Accessible Route Planner',
-    requiresAuth: true,
+    requiresAuth: false,
     description:
       'Search any city, street, hospital, college, landmark, or address worldwide, pick points on the map, and compare Safest, Balanced, and Fastest pedestrian routes.',
     howToUse: [
@@ -166,7 +166,7 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
     route: '/navigate',
     aliases: ['live navigation', 'turn by turn', 'start navigation', 'guidance'],
     title: 'Live Navigation',
-    requiresAuth: true,
+    requiresAuth: false,
     description:
       'Active turn-by-turn navigation screen showing distance remaining, estimated arrival time (ETA), live GPS tracking, automatic off-route recalculation, and obstacle rerouting.',
     howToUse: [
@@ -185,7 +185,7 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
     route: '/vision',
     aliases: ['camera', 'ai vision', 'vision assistant', 'obstacle camera', 'scan surroundings'],
     title: 'AI Vision Assistant',
-    requiresAuth: true,
+    requiresAuth: false,
     description:
       'On-device TensorFlow.js camera obstacle detector with left/center/right position warnings and spoken or visual alerts.',
     howToUse: [
@@ -209,7 +209,7 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
       'accessible places',
     ],
     title: 'Nearby Accessible Places & Facilities',
-    requiresAuth: true,
+    requiresAuth: false,
     description:
       'Find nearby hospitals, pharmacies, public and accessible toilets, bus stops, railway stations, colleges, restaurants, emergency services, ramps, and elevators using OpenStreetMap Overpass.',
     howToUse: [
@@ -225,7 +225,7 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
     route: '/sign-language',
     aliases: ['sign language', 'signs', 'deaf guide', 'speech to text', 'communication assistance', 'camera communication', 'gesture communication'],
     title: 'Camera Communication & Sign Assistant',
-    requiresAuth: true,
+    requiresAuth: false,
     description:
       'Camera Communication Assistant using MediaPipe 21-point hand landmarks for 7 supported gestures, editable text-to-speech, quick phrases, and illustrated signs.',
     howToUse: ['Press Start Camera to recognize supported gestures, edit and speak phrases aloud, or tap Quick Communication Phrases.'],
@@ -287,7 +287,7 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
       'help',
     ],
     title: 'Profile & Accessibility Settings',
-    requiresAuth: true,
+    requiresAuth: false,
     description:
       'Manage your account profile, edit accessibility mode(s), configure voice speed, high contrast, text size, vibration, permissions, and password.',
     howToUse: [
@@ -450,14 +450,17 @@ export function validateAccessibilityModesPayload(
 export function buildPageContextSummary(
   currentPath: string,
   config: ServerAccessibilityConfig,
-  userRole: UserRole
+  userRole: UserRole,
+  isAuthenticated = true
 ): string {
   const page = findPageByRoute(currentPath);
   const availablePages = PAGE_REGISTRY.filter((p) => {
     if (p.requiresAdmin && userRole !== 'ADMIN') return false;
+    if (p.requiresAuth && !isAuthenticated) return false;
     if (
       p.route === '/sign-language' &&
       !config.activeDisabilities.includes('DEAF') &&
+      !config.activeDisabilities.includes('NON_SPEAKING') &&
       config.profileKey !== 'STANDARD_PROFILE'
     ) {
       return false;

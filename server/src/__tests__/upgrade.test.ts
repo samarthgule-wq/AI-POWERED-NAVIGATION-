@@ -246,17 +246,82 @@ test('Reverse geocoding returns human-readable street address and honest coordin
   assert.ok(failReverse.label.includes('12.9141'));
 });
 
-test('Assistant API enforces authentication, reports missing GEMINI_API_KEY cleanly, and protects against secret/route leaks', async () => {
-  // Unauthenticated access blocked with 401
-  assert.equal((await requestApp(app, 'GET', '/api/assistant/status')).status, 401);
-  assert.equal(
-    (
-      await requestApp(app, 'POST', '/api/assistant/chat', {
-        body: { message: 'Open dashboard', currentPath: '/' },
-      })
-    ).status,
-    401
+test('Assistant API supports public guest NAVI access, protects private user endpoints, reports missing GEMINI_API_KEY cleanly, and guards secret/route leaks', async () => {
+  // Guest status works cleanly (200) and lists public pages ONLY (never /dashboard, /history, /emergency, /admin)
+  const guestStatus = await requestApp(app, 'GET', '/api/assistant/status');
+  assert.equal(guestStatus.status, 200);
+  const guestStatusJson = guestStatus.json<{
+    isGuest: boolean;
+    allowedRoutes: Array<{ route: string }>;
+  }>();
+  assert.equal(guestStatusJson.isGuest, true);
+  assert.ok(guestStatusJson.allowedRoutes.some((r) => r.route === '/routes'));
+  assert.ok(guestStatusJson.allowedRoutes.some((r) => r.route === '/settings'));
+  assert.ok(!guestStatusJson.allowedRoutes.some((r) => r.route === '/dashboard'));
+  assert.ok(!guestStatusJson.allowedRoutes.some((r) => r.route === '/admin'));
+
+  // Private user endpoints remain strictly 401 when unauthenticated
+  assert.equal((await requestApp(app, 'GET', '/api/auth/me')).status, 401);
+  assert.equal((await requestApp(app, 'GET', '/api/history')).status, 401);
+  assert.equal((await requestApp(app, 'GET', '/api/emergency/contacts')).status, 401);
+
+  // Guest /api/assistant/chat reaches Gemini pipeline (503 MISSING_API_KEY instead of 401 auth wall)
+  const savedKeyBeforeGuest = env.geminiApiKey;
+  env.geminiApiKey = '';
+  try {
+    const guestMissingKey = await requestApp(app, 'POST', '/api/assistant/chat', {
+      body: { message: 'Explain homepage', currentPath: '/' },
+    });
+    assert.equal(guestMissingKey.status, 503);
+    assert.equal(guestMissingKey.json<{ code: string }>().code, 'MISSING_API_KEY');
+  } finally {
+    env.geminiApiKey = savedKeyBeforeGuest;
+  }
+
+  // Guest turn via processAssistantTurn executes safely with zero user DB info and blocks private /dashboard
+  let guestPromptCaptured = '';
+  const guestTurn = await processAssistantTurn(
+    {
+      message: 'Take me to Central Hospital',
+      currentPath: '/',
+      user: null,
+    },
+    async ({ systemInstruction }) => {
+      guestPromptCaptured = systemInstruction;
+      return JSON.stringify({
+        reply: 'Opening Route Planner with destination Central Hospital.',
+        intent: 'SEARCH_DESTINATION',
+        actionType: 'setDestination',
+        targetRoute: '/routes',
+        destination: 'Central Hospital',
+        origin: null,
+        followUpSuggestions: ['Find nearby hospitals'],
+      });
+    }
   );
+  assert.equal(guestTurn.action.type, 'setDestination');
+  assert.equal(guestTurn.action.destination, 'Central Hospital');
+  assert.equal(guestTurn.action.origin, null);
+  assert.equal(guestTurn.targetRoute, '/routes');
+  assert.ok(guestPromptCaptured.includes('Guest visitor'));
+
+  const guestBlockedPrivate = await processAssistantTurn(
+    {
+      message: 'Open dashboard',
+      currentPath: '/',
+      user: null,
+    },
+    async () =>
+      JSON.stringify({
+        reply: 'Dashboard requires sign-in.',
+        intent: 'NAVIGATE',
+        actionType: 'navigateToPage',
+        targetRoute: '/dashboard',
+        followUpSuggestions: ['Open Sign In'],
+      })
+  );
+  assert.equal(guestBlockedPrivate.targetRoute, null);
+  assert.ok(guestBlockedPrivate.reply.includes('requires an authenticated session'));
 
   const loginRes = await requestApp(app, 'POST', '/api/auth/login', {
     body: { email: 'alex@naviguide.ai', password: 'DemoPass123!' },
@@ -720,4 +785,98 @@ test('Python Vision bridge validates authentication, reports status cleanly, and
   );
   assert.equal(handRes.gesture, 'Stop');
   assert.equal(handRes.handDetected, true);
+});
+
+test('Registration handles valid, multiple, empty profiles, whitespace trimming, field validation details, and duplicate email', async () => {
+  // 1. Invalid email without TLD -> returns specific error message, NOT generic "Validation failed"
+  const badEmailRes = await requestApp(app, 'POST', '/api/auth/register', {
+    body: {
+      email: 'karthika@gmail',
+      password: 'Password123',
+      fullName: 'Karthika',
+      modes: ['BLIND', 'DEAF'],
+    },
+  });
+  assert.equal(badEmailRes.status, 400);
+  const badEmailJson = badEmailRes.json<{
+    error: string;
+    code: string;
+    details: Array<{ path: string; message: string }>;
+  }>();
+  assert.notEqual(badEmailJson.error, 'Validation failed');
+  assert.equal(badEmailJson.code, 'VALIDATION_ERROR');
+  assert.ok(badEmailJson.details.some((d) => d.path === 'email'));
+
+  // 2. Weak password -> returns helpful password message
+  const weakPwRes = await requestApp(app, 'POST', '/api/auth/register', {
+    body: {
+      email: 'karthika@example.com',
+      password: '123',
+      fullName: 'Karthika',
+    },
+  });
+  assert.equal(weakPwRes.status, 400);
+  assert.ok(weakPwRes.json<{ error: string }>().error.includes('8 characters'));
+
+  // 3. Invalid mode enum -> strictly rejected
+  const invalidModeRes = await requestApp(app, 'POST', '/api/auth/register', {
+    body: {
+      email: 'karthika@example.com',
+      password: 'Password123',
+      fullName: 'Karthika',
+      modes: ['NOT_A_REAL_PROFILE'],
+    },
+  });
+  assert.equal(invalidModeRes.status, 400);
+
+  // 4. Empty modes array + padded email/fullName -> succeeds cleanly and defaults to STANDARD
+  const standardReg = await requestApp(app, 'POST', '/api/auth/register', {
+    body: {
+      email: '  NewTraveler@Example.COM ',
+      password: 'Password123!',
+      fullName: '  Karthika Nair  ',
+      modes: [],
+    },
+  });
+  assert.equal(standardReg.status, 201);
+  const stdUser = standardReg.json<{
+    user: import('../types/domain.js').PublicUser;
+    token: string;
+  }>().user;
+  assert.equal(stdUser.email, 'newtraveler@example.com');
+  assert.equal(stdUser.fullName, 'Karthika Nair');
+  assert.deepEqual(stdUser.preferences.modes, ['STANDARD']);
+
+  // 5. Duplicate email registration -> 409 friendly error
+  const dupRes = await requestApp(app, 'POST', '/api/auth/register', {
+    body: {
+      email: 'newtraveler@example.com',
+      password: 'Password123!',
+      fullName: 'Karthika Nair',
+    },
+  });
+  assert.equal(dupRes.status, 409);
+  assert.ok(dupRes.json<{ error: string }>().error.toLowerCase().includes('already exists'));
+
+  // 6. Multiple profiles -> saved accurately & can sign in immediately
+  const multiReg = await requestApp(app, 'POST', '/api/auth/register', {
+    body: {
+      email: 'multi.profile@example.com',
+      password: 'StrongPassword9!',
+      fullName: 'Karthika Multi',
+      modes: ['BLIND', 'WHEELCHAIR'],
+      onboarded: true,
+      onboardingStatus: 'COMPLETED',
+    },
+  });
+  assert.equal(multiReg.status, 201);
+  assert.deepEqual(
+    multiReg.json<{ user: import('../types/domain.js').PublicUser }>().user.preferences.modes,
+    ['BLIND', 'WHEELCHAIR']
+  );
+
+  const loginMulti = await requestApp(app, 'POST', '/api/auth/login', {
+    body: { email: 'multi.profile@example.com', password: 'StrongPassword9!' },
+  });
+  assert.equal(loginMulti.status, 200);
 });
