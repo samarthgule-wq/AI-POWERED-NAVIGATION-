@@ -1,10 +1,20 @@
 import base64
+import os
+import time
 import unittest
 
 import cv2
 import numpy as np
 
+from alert_manager import VoiceAlertManager
+from gemini_scene import PythonGeminiSceneService
+from path_analyzer import analyze_walking_corridor, compute_corridor_intersection
+from stabilizer import VideoStabilizer
+from tracker import ObstacleTracker, estimate_relative_distance_band
 from vision_engine import (
+    CameraStreamWorker,
+    MAX_VISION_SESSIONS,
+    PythonVisionEngine,
     analyze_camera_visibility,
     analyze_frame_quality,
     classify_hand_landmarks_py,
@@ -146,6 +156,316 @@ class PythonVisionEngineTests(unittest.TestCase):
         vis_ok = analyze_camera_visibility(scene, has_object_detections=True)
         self.assertEqual(vis_ok["status"], "OK")
         self.assertTrue(vis_ok["isUsable"])
+
+
+def make_textured_scene(width: int = 480, height: int = 270, seed: int = 7) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    base = rng.integers(90, 185, (height, width, 3), dtype=np.uint8)
+    for x in range(20, width - 20, 48):
+        cv2.rectangle(base, (x, 20), (x + 22, 95), (40, 70, 110), 2)
+        cv2.circle(base, (x + 11, height - 45), 9, (180, 210, 60), -1)
+    cv2.line(base, (0, int(height * 0.52)), (width, int(height * 0.52)), (30, 30, 30), 2)
+    return base
+
+
+class Phase12PerceptionAndSafetyTests(unittest.TestCase):
+    def test_01_02_03_stabilizer_handles_shake_sudden_jump_blur_and_low_features(self):
+        stab = VideoStabilizer()
+        base = make_textured_scene(480, 270, seed=11)
+
+        out0 = stab.process(base)
+        self.assertEqual(out0.status, "INITIALIZING")
+
+        # Gentle walking shake (+6px X, -4px Y)
+        m_shake = np.float32([[1, 0, 6.0], [0, 1, -4.0]])
+        shaken = cv2.warpAffine(base, m_shake, (480, 270), borderMode=cv2.BORDER_REPLICATE)
+        out1 = stab.process(shaken)
+        self.assertIn(out1.status, {"ACTIVE", "HIGH_SHAKE"})
+        self.assertTrue(out1.smoothed_applied)
+        self.assertGreater(out1.feature_count, 10)
+
+        # Low-feature uniform frame recovers smoothly without crash
+        uniform = np.full((270, 480, 3), 130, dtype=np.uint8)
+        out_low = stab.process(uniform)
+        self.assertEqual(out_low.status, "LOW_FEATURES")
+
+        # Recovery on textured frame again
+        out_rec = stab.process(base)
+        self.assertIn(out_rec.status, {"INITIALIZING", "ACTIVE", "HIGH_SHAKE"})
+
+        # Sudden extreme jump guard (>= 80px jump -> HIGH_SHAKE clamp/recovery)
+        m_jump = np.float32([[1, 0, 85.0], [0, 1, 35.0]])
+        jumped = cv2.warpAffine(base, m_jump, (480, 270), borderMode=cv2.BORDER_REPLICATE)
+        out_jump = stab.process(jumped)
+        self.assertIn(out_jump.status, {"ACTIVE", "HIGH_SHAKE", "LOW_FEATURES"})
+
+        # Directional motion blur on high-contrast scene is cleanly flagged as BLUR_SKIPPED
+        blur_scene = base.copy()
+        cv2.rectangle(blur_scene, (40, 30), (220, 240), (15, 15, 15), -1)
+        cv2.rectangle(blur_scene, (260, 30), (440, 240), (245, 245, 245), -1)
+        kernel = np.zeros((1, 29), dtype=np.float32)
+        kernel[0, :] = 1.0 / 29.0
+        blurred = cv2.filter2D(cv2.GaussianBlur(blur_scene, (11, 11), 0), -1, kernel)
+        out_blur = stab.process(blurred)
+        self.assertEqual(out_blur.status, "BLUR_SKIPPED")
+
+    def test_04_low_light_frame_stabilization_and_clahe_enhancement(self):
+        dark_scene = (make_textured_scene(400, 240, seed=21).astype(np.float32) * 0.22).astype(np.uint8)
+        stab = VideoStabilizer()
+        stab.process(dark_scene)
+        m = np.float32([[1, 0, 5.0], [0, 1, 2.0]])
+        shifted = cv2.warpAffine(dark_scene, m, (400, 240), borderMode=cv2.BORDER_REPLICATE)
+        out = stab.process(shifted)
+        self.assertGreater(out.feature_count, 8)
+        enhanced = PythonVisionEngine._enhance_low_light_for_inference(dark_scene, float(np.mean(dark_scene)))
+        self.assertGreater(float(np.mean(enhanced)), float(np.mean(dark_scene)))
+
+    def test_05_06_07_tracking_approaching_moving_away_and_crossing_behavior(self):
+        engine = PythonVisionEngine(lazy_download=False)
+        frame = make_textured_scene(640, 360, seed=31)
+
+        # Scenario A: Person approaching directly ahead (bbox height grows across frames)
+        t0 = 100.0
+        approaching_boxes = [
+            [295, 130, 50, 85],
+            [288, 118, 64, 112],
+            [280, 102, 82, 145],
+            [268, 82, 106, 185],
+        ]
+        last_res = None
+        track_ids = set()
+        for idx, box in enumerate(approaching_boxes):
+            last_res = engine.detect_obstacles_from_bgr(
+                frame,
+                session_id="test-approach",
+                now_s=t0 + idx * 0.25,
+                external_detections=[{"label": "person", "confidence": 0.88, "bbox": box}],
+            )
+            track_ids.add(last_res["detections"][0]["trackId"])
+
+        self.assertEqual(len(track_ids), 1)
+        assert last_res is not None
+        det = last_res["detections"][0]
+        self.assertIn(det["movementState"], {"APPROACHING", "DANGEROUSLY_CLOSE"})
+        self.assertIn(det["riskLevel"], {"WARNING", "CRITICAL"})
+        self.assertTrue(det["inCorridor"])
+
+        # Scenario B: Object moves away (bbox shrinks across subsequent frames)
+        receding_boxes = [
+            [280, 100, 82, 145],
+            [290, 120, 62, 108],
+            [298, 138, 44, 76],
+            [304, 152, 30, 52],
+        ]
+        receding_res = None
+        for idx, box in enumerate(receding_boxes):
+            receding_res = engine.detect_obstacles_from_bgr(
+                frame,
+                session_id="test-approach",
+                now_s=t0 + 2.0 + idx * 0.25,
+                external_detections=[{"label": "person", "confidence": 0.85, "bbox": box}],
+            )
+        assert receding_res is not None
+        self.assertEqual(receding_res["detections"][0]["movementState"], "MOVING_AWAY")
+        self.assertEqual(receding_res["voiceAlert"]["priority"], "INFORMATIONAL")
+        self.assertFalse(receding_res["voiceAlert"]["shouldSpeak"])
+
+        # Scenario C: Person crossing walking path from LEFT toward CENTER
+        cross_res = None
+        for idx, x in enumerate([70, 135, 205, 275]):
+            cross_res = engine.detect_obstacles_from_bgr(
+                frame,
+                session_id="test-crossing",
+                now_s=200.0 + idx * 0.2,
+                external_detections=[{"label": "person", "confidence": 0.9, "bbox": [x, 120, 65, 135]}],
+            )
+        assert cross_res is not None
+        self.assertIn(
+            cross_res["detections"][0]["movementState"],
+            {"CROSSING_LEFT_TO_RIGHT", "ENTERING_PATH"},
+        )
+
+    def test_08_moving_camera_observing_stationary_object_does_not_false_trigger_approaching(self):
+        engine = PythonVisionEngine(lazy_download=False)
+        base = make_textured_scene(640, 360, seed=41)
+        # Stationary pillar at fixed world size; camera pans right by 18px/frame so image shifts left by -18px/frame
+        for idx in range(4):
+            shift_x = -18.0 * idx
+            m = np.float32([[1, 0, shift_x], [0, 1, 0.0]])
+            panned = cv2.warpAffine(base, m, (640, 360), borderMode=cv2.BORDER_REPLICATE)
+            obj_x = int(420 + shift_x)
+            res = engine.detect_obstacles_from_bgr(
+                panned,
+                session_id="test-pan-stationary",
+                now_s=300.0 + idx * 0.25,
+                external_detections=[
+                    {"label": "chair", "confidence": 0.86, "bbox": [obj_x, 180, 60, 80]}
+                ],
+            )
+        self.assertEqual(res["detections"][0]["movementState"], "STATIONARY")
+
+    def test_09_10_low_confidence_filtering_and_corridor_safe_shift_logic(self):
+        engine = PythonVisionEngine(lazy_download=False)
+        frame = make_textured_scene(640, 360, seed=51)
+
+        # Low-confidence external detection (<0.45) is ignored cleanly
+        res_low = engine.detect_obstacles_from_bgr(
+            frame,
+            session_id="test-low-conf",
+            external_detections=[{"label": "car", "confidence": 0.28, "bbox": [260, 140, 100, 90]}],
+        )
+        self.assertEqual(res_low["detections"], [])
+
+        # Obstacle on CENTER + RIGHT only (LEFT is verified empty, stationary) -> suggest SLIGHTLY_LEFT
+        res_shift = engine.detect_obstacles_from_bgr(
+            frame,
+            session_id="test-corridor-shift",
+            external_detections=[
+                {"label": "chair", "confidence": 0.9, "bbox": [275, 195, 90, 110]},
+                {"label": "bench", "confidence": 0.85, "bbox": [510, 180, 95, 85]},
+            ],
+        )
+        self.assertEqual(res_shift["corridorAnalysis"]["regions"]["leftCount"], 0)
+        self.assertEqual(res_shift["corridorAnalysis"]["suggestedShift"], "SLIGHTLY_LEFT")
+
+        # When visibility is unusable -> uncertain path message
+        corridor_uncertain = analyze_walking_corridor(
+            [], visibility_ok=False, stabilizer_status="BLUR_SKIPPED", hazard_flags={}
+        )
+        self.assertEqual(corridor_uncertain["pathStatus"], "UNCERTAIN")
+        self.assertIn("cannot clearly determine", corridor_uncertain["freeCorridorSummary"].lower())
+
+        # Verify relative distance bands scale monotonically without fabricating meters
+        band_far, idx_far = estimate_relative_distance_band([280, 140, 30, 40], 640, 360, "person")
+        band_near, idx_near = estimate_relative_distance_band([240, 60, 120, 220], 640, 360, "person")
+        self.assertIn(band_far, {"FAR", "MID"})
+        self.assertEqual(band_near, "IMMEDIATE")
+        self.assertGreater(idx_near or 0.0, idx_far or 0.0)
+
+        in_corr, _ = compute_corridor_intersection([280, 200, 80, 120], 640, 360)
+        self.assertTrue(in_corr)
+
+    def test_11_12_voice_alert_cooldown_duplicate_prevention_and_interrupts(self):
+        mgr = VoiceAlertManager()
+        corridor = {"pathStatus": "BLOCKED_WARNING", "suggestedShift": None}
+        guidance_ok = {"status": "OK", "isUsable": True, "message": None}
+        caution_det = [
+            {
+                "trackId": "trk-1",
+                "label": "chair",
+                "position": "CENTER",
+                "movementState": "STATIONARY",
+                "riskLevel": "CAUTION",
+                "inCorridor": True,
+            }
+        ]
+        first = mgr.evaluate(caution_det, corridor, guidance_ok, now_s=100.0)
+        self.assertTrue(first["shouldSpeak"])
+
+        # Same caution alert repeated 1.5s later must be suppressed
+        dup = mgr.evaluate(caution_det, corridor, guidance_ok, now_s=101.5)
+        self.assertFalse(dup["shouldSpeak"])
+
+        # Escalation to CRITICAL approaching car overrides wait and sets interrupt=True
+        crit_det = [
+            {
+                "trackId": "trk-2",
+                "label": "car",
+                "position": "LEFT",
+                "movementState": "APPROACHING",
+                "riskLevel": "CRITICAL",
+                "inCorridor": True,
+            }
+        ]
+        urgent = mgr.evaluate(crit_det, {"pathStatus": "BLOCKED_CRITICAL"}, guidance_ok, now_s=102.0)
+        self.assertTrue(urgent["shouldSpeak"])
+        self.assertTrue(urgent["interrupt"])
+        self.assertIn("vehicle is approaching", urgent["message"].lower())
+
+    def test_13_14_bounded_camera_stream_worker_and_disconnect_handling(self):
+        engine = PythonVisionEngine(lazy_download=False)
+        sample = make_textured_scene(320, 180, seed=61)
+
+        def fake_camera_stream():
+            for _ in range(12):
+                yield sample
+                time.sleep(0.008)
+            yield None  # simulates camera disconnect
+
+        worker = CameraStreamWorker(
+            engine=engine,
+            session_id="stream-test",
+            max_queue_size=2,
+            frame_generator=fake_camera_stream,
+        )
+        self.assertTrue(worker.start())
+        deadline = time.time() + 4.0
+        while (worker.status != "DISCONNECTED" or worker.processed_frames < 1) and time.time() < deadline:
+            time.sleep(0.03)
+        worker.stop()
+        self.assertEqual(worker.status, "DISCONNECTED")
+        self.assertIsNotNone(worker.latest_result)
+        self.assertGreaterEqual(worker.processed_frames, 1)
+
+    def test_15_gemini_scene_service_fallback_cache_and_consent(self):
+        frame = make_textured_scene(480, 270, seed=71)
+        orig_key = os.environ.get("GEMINI_API_KEY")
+        try:
+            # Missing API key falls back safely without exception
+            os.environ["GEMINI_API_KEY"] = ""
+            svc = PythonGeminiSceneService()
+            no_consent = svc.describe_scene(frame, "chair ahead", user_consent_confirmed=False)
+            self.assertTrue(no_consent["fallbackUsed"])
+
+            no_key = svc.describe_scene(frame, "chair ahead", session_id="s1", user_consent_confirmed=True)
+            self.assertTrue(no_key["fallbackUsed"])
+            self.assertIn("chair ahead", no_key["description"].lower())
+
+            # Mocked successful Gemini JSON response + cache verification
+            os.environ["GEMINI_API_KEY"] = "test-placeholder-key"
+            calls = {"count": 0}
+
+            def fake_transport(_url, _body, _timeout):
+                calls["count"] += 1
+                return {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": '{"description":"A clear indoor hallway with a chair on your right.","observation":"Chair right","confidenceLevel":"HIGH"}'
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+
+            svc_ok = PythonGeminiSceneService(transport=fake_transport)
+            r1 = svc_ok.describe_scene(frame, "chair right", session_id="s2", user_consent_confirmed=True)
+            r2 = svc_ok.describe_scene(frame, "chair right", session_id="s2", user_consent_confirmed=True)
+            self.assertFalse(r1["fallbackUsed"])
+            self.assertEqual(calls["count"], 1)  # served second call from cache without hitting Gemini again
+            self.assertEqual(r1["description"], r2["description"])
+        finally:
+            if orig_key is None:
+                os.environ.pop("GEMINI_API_KEY", None)
+            else:
+                os.environ["GEMINI_API_KEY"] = orig_key
+
+    def test_16_17_session_bounds_and_adaptive_latency_scaling(self):
+        engine = PythonVisionEngine(lazy_download=False)
+        frame = make_textured_scene(320, 180, seed=81)
+        for idx in range(MAX_VISION_SESSIONS + 5):
+            engine.detect_obstacles_from_bgr(frame, session_id=f"sess-{idx}", now_s=500.0 + idx)
+        self.assertLessEqual(len(engine._sessions), MAX_VISION_SESSIONS)
+
+        # Simulate high latency window > 170ms -> engine recommends downscaling capture width to 480
+        sess = engine._get_session("lat-test")
+        for _ in range(5):
+            sess.latency_window_ms.append(220.0)
+        res = engine.detect_obstacles_from_bgr(frame, session_id="lat-test")
+        self.assertEqual(res["metrics"]["recommendedCaptureWidth"], 480)
 
 
 if __name__ == "__main__":

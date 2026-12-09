@@ -589,8 +589,39 @@ export const api = {
 
   vision: {
     pythonStatus: () => request<PythonVisionStatus>('/vision/python-status'),
-    pythonObstacles: (payload: { imageBase64: string; specializedScan?: boolean }) =>
+    pythonObstacles: (payload: {
+      imageBase64: string;
+      specializedScan?: boolean;
+      sessionId?: string;
+    }) =>
       request<PythonObstacleResponse>('/vision/python-obstacles', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    pythonReset: (sessionId?: string) =>
+      request<{ reset: boolean; sessionId: string }>('/vision/python-reset', {
+        method: 'POST',
+        body: JSON.stringify({ sessionId }),
+      }),
+    pythonDescribeScene: (payload: {
+      imageBase64: string;
+      question?: string;
+      sessionId?: string;
+      userConsentConfirmed: true;
+    }) =>
+      request<{
+        available: boolean;
+        fallbackUsed: boolean;
+        description: string;
+        observation: string;
+        interpretationNote: string;
+        safetyNotice: string;
+        confidenceLevel: 'HIGH' | 'MEDIUM' | 'UNCERTAIN';
+        shouldSpeak: boolean;
+        model: string;
+        cached?: boolean;
+        error?: string;
+      }>('/vision/python-describe-scene', {
         method: 'POST',
         body: JSON.stringify(payload),
       }),

@@ -15,13 +15,64 @@ export interface PythonVisionStatus {
 
 export interface PythonObstacleDetection {
   id: string;
+  trackId?: string;
   label: string;
   confidence: number;
   bbox: [number, number, number, number];
   position: 'LEFT' | 'CENTER' | 'RIGHT';
   severity: 'HIGH' | 'MEDIUM' | 'LOW';
+  riskLevel?: 'INFORMATIONAL' | 'CAUTION' | 'WARNING' | 'CRITICAL';
+  movementState?: string;
+  distanceBand?: 'IMMEDIATE' | 'NEAR' | 'MID' | 'FAR' | 'UNKNOWN';
+  inCorridor?: boolean;
+  framesTracked?: number;
   alertMessage: string;
   source: 'PYTHON_MEDIAPIPE' | 'PYTHON_OPENCV_HAZARD';
+}
+
+export interface PythonStabilizationInfo {
+  status: string;
+  shakeLevel: 'LOW' | 'MODERATE' | 'HIGH';
+  shakeMagnitudePx: number;
+  egoShiftPx: [number, number];
+  egoRotationDeg: number;
+  featureCount: number;
+  inlierRatio: number;
+  smoothedApplied: boolean;
+}
+
+export interface PythonCorridorAnalysis {
+  pathStatus: 'CLEAR' | 'CAUTION' | 'BLOCKED_WARNING' | 'BLOCKED_CRITICAL' | 'UNCERTAIN';
+  corridorClear: boolean;
+  freeCorridorSummary: string;
+  regions: {
+    leftCount: number;
+    centerCount: number;
+    rightCount: number;
+  };
+  suggestedShift: 'SLIGHTLY_LEFT' | 'SLIGHTLY_RIGHT' | null;
+  stairsDetected?: boolean;
+  roadEdgeDetected?: boolean;
+  potholeRisk?: boolean;
+}
+
+export interface PythonVoiceAlert {
+  shouldSpeak: boolean;
+  interrupt: boolean;
+  priority: 'INFORMATIONAL' | 'CAUTION' | 'WARNING' | 'CRITICAL';
+  message: string;
+  hapticPattern: number[] | null;
+  reason: string;
+}
+
+export interface PythonPipelineMetrics {
+  processingMs: number;
+  avgProcessingMs: number;
+  estimatedFps: number;
+  recommendedCaptureWidth: number;
+  frameNumber: number;
+  activeTracks: number;
+  droppedFrames: number;
 }
 
 export type CameraGuidanceStatus =
@@ -45,15 +96,35 @@ export interface CameraGuidanceResult {
 }
 
 export interface PythonObstacleResponse {
+  sessionId?: string;
   width: number;
   height: number;
   brightness: number;
   sharpness: number;
   lowQualityWarning: string | null;
   cameraGuidance?: CameraGuidanceResult;
+  cameraStatus?: string;
+  stabilization?: PythonStabilizationInfo;
+  corridorAnalysis?: PythonCorridorAnalysis;
+  voiceAlert?: PythonVoiceAlert;
+  metrics?: PythonPipelineMetrics;
   detections: PythonObstacleDetection[];
   processingMs: number;
   engine: string;
+}
+
+export interface PythonDescribeSceneResponse {
+  available: boolean;
+  fallbackUsed: boolean;
+  description: string;
+  observation: string;
+  interpretationNote: string;
+  safetyNotice: string;
+  confidenceLevel: 'HIGH' | 'MEDIUM' | 'UNCERTAIN';
+  shouldSpeak: boolean;
+  model: string;
+  cached?: boolean;
+  error?: string;
 }
 
 export interface PythonHandResponse {
@@ -196,7 +267,7 @@ async function postPythonVision<T>(
 }
 
 export async function analyzePythonObstacles(
-  params: { imageBase64: string; specializedScan?: boolean },
+  params: { imageBase64: string; specializedScan?: boolean; sessionId?: string },
   fetchFn: typeof fetch = fetch
 ): Promise<PythonObstacleResponse> {
   return postPythonVision<PythonObstacleResponse>(
@@ -204,8 +275,43 @@ export async function analyzePythonObstacles(
     {
       image_base64: params.imageBase64,
       specialized_scan: Boolean(params.specializedScan ?? true),
+      session_id: params.sessionId ?? 'default',
     },
     6000,
+    fetchFn
+  );
+}
+
+export async function resetPythonVisionSession(
+  sessionId = 'default',
+  fetchFn: typeof fetch = fetch
+): Promise<{ reset: boolean; sessionId: string }> {
+  return postPythonVision<{ reset: boolean; sessionId: string }>(
+    '/vision/reset',
+    { session_id: sessionId },
+    3000,
+    fetchFn
+  );
+}
+
+export async function describePythonScene(
+  params: {
+    imageBase64: string;
+    question?: string;
+    sessionId?: string;
+    userConsentConfirmed: true;
+  },
+  fetchFn: typeof fetch = fetch
+): Promise<PythonDescribeSceneResponse> {
+  return postPythonVision<PythonDescribeSceneResponse>(
+    '/vision/describe-scene',
+    {
+      image_base64: params.imageBase64,
+      question: params.question,
+      session_id: params.sessionId ?? 'default',
+      user_consent_confirmed: true,
+    },
+    14000,
     fetchFn
   );
 }

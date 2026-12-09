@@ -4,12 +4,17 @@ export type RelativePosition = 'LEFT' | 'CENTER' | 'RIGHT';
 
 export interface DetectedObstacle {
   id: string;
+  trackId?: string;
   label: string;
   confidence: number;
   bbox: [number, number, number, number]; // [x, y, width, height] in video pixels
   position: RelativePosition;
   alertMessage: string;
   severity: 'HIGH' | 'MEDIUM' | 'LOW';
+  riskLevel?: 'INFORMATIONAL' | 'CAUTION' | 'WARNING' | 'CRITICAL';
+  movementState?: string;
+  distanceBand?: 'IMMEDIATE' | 'NEAR' | 'MID' | 'FAR' | 'UNKNOWN';
+  inCorridor?: boolean;
   source:
     | 'TFJS_COCO_SSD'
     | 'HEURISTIC_HAZARD'

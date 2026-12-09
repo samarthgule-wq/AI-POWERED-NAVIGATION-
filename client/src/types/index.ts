@@ -455,19 +455,68 @@ export interface CameraGuidanceResult {
 }
 
 export interface PythonObstacleResponse {
+  sessionId?: string;
   width: number;
   height: number;
   brightness: number;
   sharpness: number;
   lowQualityWarning: string | null;
   cameraGuidance?: CameraGuidanceResult;
+  cameraStatus?: string;
+  stabilization?: {
+    status: string;
+    shakeLevel: 'LOW' | 'MODERATE' | 'HIGH';
+    shakeMagnitudePx: number;
+    egoShiftPx: [number, number];
+    egoRotationDeg: number;
+    featureCount: number;
+    inlierRatio: number;
+    smoothedApplied: boolean;
+  };
+  corridorAnalysis?: {
+    pathStatus: 'CLEAR' | 'CAUTION' | 'BLOCKED_WARNING' | 'BLOCKED_CRITICAL' | 'UNCERTAIN';
+    corridorClear: boolean;
+    freeCorridorSummary: string;
+    regions: {
+      leftCount: number;
+      centerCount: number;
+      rightCount: number;
+    };
+    suggestedShift: 'SLIGHTLY_LEFT' | 'SLIGHTLY_RIGHT' | null;
+    stairsDetected?: boolean;
+    roadEdgeDetected?: boolean;
+    potholeRisk?: boolean;
+  };
+  voiceAlert?: {
+    shouldSpeak: boolean;
+    interrupt: boolean;
+    priority: 'INFORMATIONAL' | 'CAUTION' | 'WARNING' | 'CRITICAL';
+    message: string;
+    hapticPattern: number[] | null;
+    reason: string;
+  };
+  metrics?: {
+    processingMs: number;
+    avgProcessingMs: number;
+    estimatedFps: number;
+    recommendedCaptureWidth: number;
+    frameNumber: number;
+    activeTracks: number;
+    droppedFrames: number;
+  };
   detections: Array<{
     id: string;
+    trackId?: string;
     label: string;
     confidence: number;
     bbox: [number, number, number, number];
     position: 'LEFT' | 'CENTER' | 'RIGHT';
     severity: 'HIGH' | 'MEDIUM' | 'LOW';
+    riskLevel?: 'INFORMATIONAL' | 'CAUTION' | 'WARNING' | 'CRITICAL';
+    movementState?: string;
+    distanceBand?: 'IMMEDIATE' | 'NEAR' | 'MID' | 'FAR' | 'UNKNOWN';
+    inCorridor?: boolean;
+    framesTracked?: number;
     alertMessage: string;
     source: 'PYTHON_MEDIAPIPE' | 'PYTHON_OPENCV_HAZARD';
   }>;

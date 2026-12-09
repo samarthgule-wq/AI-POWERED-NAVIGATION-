@@ -1,15 +1,29 @@
 from __future__ import annotations
 
 import base64
+from collections import deque
+from dataclasses import dataclass, field
 import math
 import os
-import time
-import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+import queue
+import threading
+import time
+from typing import Any, Callable, Deque, Dict, Iterator, List, Optional, Tuple
+import urllib.request
 
 import cv2
 import numpy as np
+
+from alert_manager import VoiceAlertManager
+from gemini_scene import PythonGeminiSceneService
+from path_analyzer import (
+    analyze_walking_corridor,
+    compute_corridor_intersection,
+    detect_structural_and_ground_hazards,
+)
+from stabilizer import VideoStabilizer
+from tracker import ObstacleTracker
 
 MODELS_DIR = Path(__file__).resolve().parent / "models"
 YOLOX_MODEL_PATH = MODELS_DIR / "yolox_s.onnx"
@@ -418,6 +432,147 @@ def _generate_palm_anchors() -> np.ndarray:
     return np.array(anchors, dtype=np.float32)
 
 
+MAX_VISION_SESSIONS = 32
+
+
+@dataclass
+class SessionPerceptionPipeline:
+    stabilizer: VideoStabilizer = field(default_factory=VideoStabilizer)
+    tracker: ObstacleTracker = field(default_factory=ObstacleTracker)
+    alert_manager: VoiceAlertManager = field(default_factory=VoiceAlertManager)
+    latency_window_ms: Deque[float] = field(default_factory=lambda: deque(maxlen=12))
+    frame_count: int = 0
+    dropped_frames: int = 0
+    last_used_ts: float = field(default_factory=time.monotonic)
+
+
+class CameraStreamWorker:
+    """
+    Bounded dual-stage Python camera capture & perception worker:
+    - Producer thread pulls frames from OpenCV VideoCapture (or a synthetic/video iterator)
+      and places them into a size-2 queue, dropping the stale buffered frame when saturated.
+    - Consumer thread runs PythonVisionEngine.detect_obstacles_from_bgr asynchronously
+      so slow inference never blocks capture and memory remains strictly bounded.
+    - Cleanly handles camera disconnection & stop signals without leaking threads.
+    """
+
+    def __init__(
+        self,
+        engine: "PythonVisionEngine",
+        source: Any = 0,
+        session_id: str = "stream-default",
+        max_queue_size: int = 2,
+        frame_generator: Optional[Callable[[], Iterator[Optional[np.ndarray]]]] = None,
+    ) -> None:
+        self.engine = engine
+        self.source = source
+        self.session_id = session_id
+        self.frame_generator = frame_generator
+        self._queue: queue.Queue[Optional[np.ndarray]] = queue.Queue(maxsize=max(1, max_queue_size))
+        self._stop_event = threading.Event()
+        self._producer_thread: Optional[threading.Thread] = None
+        self._consumer_thread: Optional[threading.Thread] = None
+        self._lock = threading.Lock()
+        self.status: str = "IDLE"  # IDLE | READY | RUNNING | DISCONNECTED | STOPPED
+        self.dropped_frames: int = 0
+        self.processed_frames: int = 0
+        self.latest_result: Optional[Dict[str, Any]] = None
+        self.last_error: Optional[str] = None
+
+    def _enqueue_latest(self, frame: np.ndarray) -> None:
+        if self._queue.full():
+            try:
+                _ = self._queue.get_nowait()
+                self.dropped_frames += 1
+            except queue.Empty:
+                pass
+        try:
+            self._queue.put_nowait(frame)
+        except queue.Full:
+            self.dropped_frames += 1
+
+    def start(self) -> bool:
+        if self._stop_event.is_set():
+            self._stop_event.clear()
+        cap: Optional[cv2.VideoCapture] = None
+        if self.frame_generator is None:
+            cap = cv2.VideoCapture(self.source)
+            if not cap.isOpened():
+                cap.release()
+                self.status = "DISCONNECTED"
+                self.last_error = "Camera device unavailable or permission denied."
+                return False
+
+        self.status = "RUNNING"
+        self.last_error = None
+
+        def _produce() -> None:
+            try:
+                if self.frame_generator is not None:
+                    for frame in self.frame_generator():
+                        if self._stop_event.is_set():
+                            break
+                        if frame is None:
+                            self.status = "DISCONNECTED"
+                            self.last_error = "Camera stream disconnected."
+                            break
+                        self._enqueue_latest(frame)
+                elif cap is not None:
+                    while not self._stop_event.is_set():
+                        ok, frame = cap.read()
+                        if not ok or frame is None:
+                            self.status = "DISCONNECTED"
+                            self.last_error = "Camera stream ended or disconnected."
+                            break
+                        self._enqueue_latest(frame)
+            finally:
+                if cap is not None:
+                    cap.release()
+                try:
+                    self._queue.put_nowait(None)
+                except queue.Full:
+                    pass
+
+        def _consume() -> None:
+            while not self._stop_event.is_set():
+                try:
+                    item = self._queue.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if item is None:
+                    break
+                res = self.engine.detect_obstacles_from_bgr(
+                    item,
+                    specialized_scan=True,
+                    session_id=self.session_id,
+                )
+                with self._lock:
+                    self.processed_frames += 1
+                    res["metrics"]["droppedFrames"] = self.dropped_frames
+                    self.latest_result = res
+
+        self._producer_thread = threading.Thread(target=_produce, daemon=True)
+        self._consumer_thread = threading.Thread(target=_consume, daemon=True)
+        self._producer_thread.start()
+        self._consumer_thread.start()
+        return True
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        while not self._queue.empty():
+            try:
+                _ = self._queue.get_nowait()
+            except queue.Empty:
+                break
+        if self._producer_thread is not None:
+            self._producer_thread.join(timeout=1.5)
+        if self._consumer_thread is not None:
+            self._consumer_thread.join(timeout=1.5)
+        self.engine.reset_session(self.session_id)
+        if self.status != "DISCONNECTED":
+            self.status = "STOPPED"
+
+
 class PythonVisionEngine:
     def __init__(self, lazy_download: bool = True) -> None:
         self.yolox_net: Optional[cv2.dnn.Net] = None
@@ -425,8 +580,39 @@ class PythonVisionEngine:
         self.handpose_net: Optional[cv2.dnn.Net] = None
         self._yolox_grids, self._yolox_strides = _generate_yolox_grids()
         self._palm_anchors = _generate_palm_anchors()
+        self._sessions: Dict[str, SessionPerceptionPipeline] = {}
+        self._sessions_lock = threading.Lock()
+        self.gemini_scene = PythonGeminiSceneService()
         if lazy_download:
             self.initialize_models()
+
+    def _get_session(self, session_id: str) -> SessionPerceptionPipeline:
+        clean_id = (session_id or "default").strip()[:64] or "default"
+        now = time.monotonic()
+        with self._sessions_lock:
+            if clean_id not in self._sessions:
+                if len(self._sessions) >= MAX_VISION_SESSIONS:
+                    oldest_key = min(
+                        self._sessions.keys(),
+                        key=lambda k: self._sessions[k].last_used_ts,
+                    )
+                    del self._sessions[oldest_key]
+                self._sessions[clean_id] = SessionPerceptionPipeline()
+            sess = self._sessions[clean_id]
+            sess.last_used_ts = now
+            return sess
+
+    def reset_session(self, session_id: str = "default") -> Dict[str, Any]:
+        clean_id = (session_id or "default").strip()[:64] or "default"
+        with self._sessions_lock:
+            sess = self._sessions.get(clean_id)
+            if sess is not None:
+                sess.stabilizer.reset()
+                sess.tracker.reset()
+                sess.alert_manager.reset()
+                sess.latency_window_ms.clear()
+                sess.frame_count = 0
+        return {"reset": True, "sessionId": clean_id}
 
     def initialize_models(self) -> None:
         if self.yolox_net is None and ensure_model_file(YOLOX_MODEL_PATH, YOLOX_MODEL_URL):
@@ -438,87 +624,196 @@ class PythonVisionEngine:
         if self.handpose_net is None and ensure_model_file(HANDPOSE_MODEL_PATH, HANDPOSE_MODEL_URL):
             self.handpose_net = cv2.dnn.readNetFromONNX(str(HANDPOSE_MODEL_PATH))
 
-    def detect_obstacles(self, image_b64: str, specialized_scan: bool = True) -> Dict[str, Any]:
+    @staticmethod
+    def _enhance_low_light_for_inference(bgr: np.ndarray, brightness: float) -> np.ndarray:
+        if brightness >= 72.0:
+            return bgr
+        lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+        l_ch, a_ch, b_ch = cv2.split(lab)
+        clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
+        l_eq = clahe.apply(l_ch)
+        return cv2.cvtColor(cv2.merge((l_eq, a_ch, b_ch)), cv2.COLOR_LAB2BGR)
+
+    def _run_yolox_on_frame(self, bgr: np.ndarray) -> List[Dict[str, Any]]:
+        if self.yolox_net is None:
+            return []
+        h, w = bgr.shape[:2]
+        ratio = min(640.0 / w, 640.0 / h)
+        nw, nh = int(w * ratio), int(h * ratio)
+        resized = cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_LINEAR)
+        padded = np.full((640, 640, 3), 114, dtype=np.uint8)
+        padded[:nh, :nw] = resized
+        blob = np.transpose(padded.astype(np.float32), (2, 0, 1))[np.newaxis, :, :, :]
+
+        self.yolox_net.setInput(blob)
+        outputs = self.yolox_net.forward(self.yolox_net.getUnconnectedOutLayersNames())[0]
+        dets = outputs[0].copy()
+        dets[:, :2] = (dets[:, :2] + self._yolox_grids[0]) * self._yolox_strides[0]
+        dets[:, 2:4] = np.exp(dets[:, 2:4]) * self._yolox_strides[0]
+
+        boxes_xywh = np.empty((dets.shape[0], 4), dtype=np.float32)
+        boxes_xywh[:, 0] = dets[:, 0] - dets[:, 2] / 2.0
+        boxes_xywh[:, 1] = dets[:, 1] - dets[:, 3] / 2.0
+        boxes_xywh[:, 2] = dets[:, 2]
+        boxes_xywh[:, 3] = dets[:, 3]
+
+        scores = dets[:, 4:5] * dets[:, 5:]
+        max_scores = np.amax(scores, axis=1)
+        class_ids = np.argmax(scores, axis=1)
+
+        keep = cv2.dnn.NMSBoxesBatched(
+            boxes_xywh.tolist(),
+            max_scores.tolist(),
+            class_ids.tolist(),
+            0.46,
+            0.5,
+        )
+        frame_area = max(1, w * h)
+        results: List[Dict[str, Any]] = []
+        if len(keep) > 0:
+            for idx in np.array(keep).flatten()[:10]:
+                cls_id = int(class_ids[idx])
+                score = float(max_scores[idx])
+                label = COCO_CLASSES[cls_id] if 0 <= cls_id < len(COCO_CLASSES) else "object"
+                if label not in ACCESSIBILITY_RELEVANT_LABELS and score < 0.65:
+                    continue
+                bx, by, bw, bh = boxes_xywh[idx]
+                x1 = max(0, min(w - 1, int(bx / ratio)))
+                y1 = max(0, min(h - 1, int(by / ratio)))
+                cw = max(1, min(w - x1, int(bw / ratio)))
+                ch = max(1, min(h - y1, int(bh / ratio)))
+                bbox = [x1, y1, cw, ch]
+                position = compute_relative_position(bbox, w)
+                close_in_frame = (cw * ch) / float(frame_area) >= 0.22
+                severity = (
+                    "HIGH"
+                    if label in HIGH_PRIORITY_CLASSES
+                    else ("MEDIUM" if close_in_frame or label == "person" or score >= 0.72 else "LOW")
+                )
+                results.append(
+                    {
+                        "id": f"py-yolox-{int(time.time() * 1000)}-{idx}",
+                        "label": label,
+                        "confidence": round(score, 2),
+                        "bbox": bbox,
+                        "position": position,
+                        "severity": severity,
+                        "alertMessage": build_obstacle_message(label, position, False, close_in_frame),
+                        "source": "PYTHON_MEDIAPIPE",
+                    }
+                )
+        return results
+
+    def detect_obstacles_from_bgr(
+        self,
+        bgr: np.ndarray,
+        specialized_scan: bool = True,
+        session_id: str = "default",
+        now_s: Optional[float] = None,
+        external_detections: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
         started = time.perf_counter()
-        bgr = decode_base64_bgr(image_b64)
+        sess = self._get_session(session_id)
+        sess.frame_count += 1
         h, w = bgr.shape[:2]
 
-        detections: List[Dict[str, Any]] = []
-        if self.yolox_net is not None:
-            ratio = min(640.0 / w, 640.0 / h)
-            nw, nh = int(w * ratio), int(h * ratio)
-            resized = cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_LINEAR)
-            padded = np.full((640, 640, 3), 114, dtype=np.uint8)
-            padded[:nh, :nw] = resized
-            blob = np.transpose(padded.astype(np.float32), (2, 0, 1))[np.newaxis, :, :, :]
+        # 1. Real-time optical-flow camera stabilization & ego-motion estimation
+        stab = sess.stabilizer.process(bgr)
+        work_bgr = stab.stabilized_bgr
 
-            self.yolox_net.setInput(blob)
-            outputs = self.yolox_net.forward(self.yolox_net.getUnconnectedOutLayersNames())[0]
-            dets = outputs[0].copy()
-            dets[:, :2] = (dets[:, :2] + self._yolox_grids[0]) * self._yolox_strides[0]
-            dets[:, 2:4] = np.exp(dets[:, 2:4]) * self._yolox_strides[0]
+        # Quick pre-inference visibility stats
+        raw_vis = analyze_camera_visibility(work_bgr, has_object_detections=False)
+        infer_bgr = (
+            self._enhance_low_light_for_inference(work_bgr, raw_vis["brightness"])
+            if raw_vis["status"] != "BLOCKED"
+            else work_bgr
+        )
 
-            boxes_xywh = np.empty((dets.shape[0], 4), dtype=np.float32)
-            boxes_xywh[:, 0] = dets[:, 0] - dets[:, 2] / 2.0
-            boxes_xywh[:, 1] = dets[:, 1] - dets[:, 3] / 2.0
-            boxes_xywh[:, 2] = dets[:, 2]
-            boxes_xywh[:, 3] = dets[:, 3]
+        # 2. Pretrained object detection (or test-injected detections for controlled multi-frame tracking tests)
+        if external_detections is not None:
+            raw_detections: List[Dict[str, Any]] = []
+            for d in external_detections:
+                conf = float(d.get("confidence", 0.0))
+                if conf < 0.45:
+                    continue
+                bbox = [int(v) for v in d["bbox"]]
+                pos = d.get("position") or compute_relative_position(bbox, w)
+                raw_detections.append(
+                    {
+                        "id": d.get("id") or f"py-det-{sess.frame_count}",
+                        "label": d["label"],
+                        "confidence": round(conf, 2),
+                        "bbox": bbox,
+                        "position": pos,
+                        "severity": d.get("severity", "MEDIUM"),
+                        "alertMessage": d.get("alertMessage")
+                        or build_obstacle_message(d["label"], pos, False, False),
+                        "source": d.get("source", "PYTHON_MEDIAPIPE"),
+                    }
+                )
+        elif raw_vis["status"] == "BLOCKED":
+            raw_detections = []
+        else:
+            raw_detections = self._run_yolox_on_frame(infer_bgr)
 
-            scores = dets[:, 4:5] * dets[:, 5:]
-            max_scores = np.amax(scores, axis=1)
-            class_ids = np.argmax(scores, axis=1)
+        has_model_dets = len(raw_detections) > 0
+        camera_guidance = analyze_camera_visibility(
+            work_bgr, has_object_detections=has_model_dets
+        )
 
-            keep = cv2.dnn.NMSBoxesBatched(
-                boxes_xywh.tolist(),
-                max_scores.tolist(),
-                class_ids.tolist(),
-                0.45,
-                0.5,
+        # 3. Structural & ground hazards (stairs, potholes, poles, curb edges)
+        hazard_flags = {"stairsDetected": False, "roadEdgeDetected": False, "potholeRisk": False}
+        if specialized_scan and external_detections is None:
+            existing_boxes = [d["bbox"] for d in raw_detections]
+            hazards, hazard_flags = detect_structural_and_ground_hazards(
+                work_bgr,
+                existing_boxes=existing_boxes,
+                visibility_ok=bool(camera_guidance["isUsable"]),
             )
-            frame_area = max(1, w * h)
-            if len(keep) > 0:
-                for idx in np.array(keep).flatten()[:8]:
-                    cls_id = int(class_ids[idx])
-                    score = float(max_scores[idx])
-                    label = COCO_CLASSES[cls_id] if 0 <= cls_id < len(COCO_CLASSES) else "object"
-                    if label not in ACCESSIBILITY_RELEVANT_LABELS and score < 0.65:
-                        continue
-                    bx, by, bw, bh = boxes_xywh[idx]
-                    x1 = max(0, min(w - 1, int(bx / ratio)))
-                    y1 = max(0, min(h - 1, int(by / ratio)))
-                    cw = max(1, min(w - x1, int(bw / ratio)))
-                    ch = max(1, min(h - y1, int(bh / ratio)))
-                    bbox = [x1, y1, cw, ch]
-                    position = compute_relative_position(bbox, w)
-                    close_in_frame = (cw * ch) / float(frame_area) >= 0.22
-                    severity = (
-                        "HIGH"
-                        if label in HIGH_PRIORITY_CLASSES
-                        else ("MEDIUM" if close_in_frame or label == "person" or score >= 0.72 else "LOW")
-                    )
-                    detections.append(
-                        {
-                            "id": f"py-yolox-{int(time.time() * 1000)}-{idx}",
-                            "label": label,
-                            "confidence": round(score, 2),
-                            "bbox": bbox,
-                            "position": position,
-                            "severity": severity,
-                            "alertMessage": build_obstacle_message(label, position, False, close_in_frame),
-                            "source": "PYTHON_MEDIAPIPE",
-                        }
-                    )
+            raw_detections.extend(hazards)
 
-        if specialized_scan:
-            detections.extend(detect_opencv_ground_hazards(bgr))
+        # 4. Ego-motion-compensated temporal Kalman tracking & distance/risk scoring
+        tracked_detections = sess.tracker.update(
+            raw_detections,
+            frame_w=w,
+            frame_h=h,
+            ego_dx=stab.ego_dx,
+            ego_dy=stab.ego_dy,
+            corridor_fn=compute_corridor_intersection,
+            timestamp_s=now_s,
+        )
 
-        has_object_dets = any(d["source"] == "PYTHON_MEDIAPIPE" for d in detections)
-        camera_guidance = analyze_camera_visibility(bgr, has_object_detections=has_object_dets)
-        if camera_guidance["status"] in {"BLOCKED", "TOO_DARK", "TOO_CLOSE"}:
-            # Suppress noisy/spurious hazard edges when surroundings are not visible
-            detections = [d for d in detections if d["source"] == "PYTHON_MEDIAPIPE"]
+        # 5. Walking corridor synthesis & prioritized cooldown voice alert
+        corridor_analysis = analyze_walking_corridor(
+            tracked_detections,
+            visibility_ok=bool(camera_guidance["isUsable"]),
+            stabilizer_status=stab.status,
+            hazard_flags=hazard_flags,
+        )
+        voice_alert = sess.alert_manager.evaluate(
+            tracked_detections,
+            corridor_analysis=corridor_analysis,
+            camera_guidance=camera_guidance,
+            now_s=now_s,
+        )
+
+        if not camera_guidance["isUsable"]:
+            camera_status = "Low visibility"
+        elif corridor_analysis["pathStatus"] == "UNCERTAIN":
+            camera_status = "Unable to determine path"
+        elif len(tracked_detections) > 0:
+            camera_status = "Obstacle detected"
+        elif stab.status in {"ACTIVE", "HIGH_SHAKE"}:
+            camera_status = "Stabilization active"
+        else:
+            camera_status = "Detecting surroundings"
 
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        sess.latency_window_ms.append(elapsed_ms)
+        avg_ms = sum(sess.latency_window_ms) / float(len(sess.latency_window_ms))
+        est_fps = round(min(30.0, 1000.0 / max(1.0, avg_ms)), 1)
+        recommended_width = 480 if avg_ms > 170.0 else 640
+
         return {
             "width": w,
             "height": h,
@@ -526,10 +821,66 @@ class PythonVisionEngine:
             "sharpness": camera_guidance["sharpness"],
             "lowQualityWarning": camera_guidance["message"],
             "cameraGuidance": camera_guidance,
-            "detections": detections,
+            "cameraStatus": camera_status,
+            "stabilization": stab.to_metadata(),
+            "corridorAnalysis": corridor_analysis,
+            "voiceAlert": voice_alert,
+            "detections": tracked_detections,
             "processingMs": elapsed_ms,
+            "metrics": {
+                "processingMs": elapsed_ms,
+                "avgProcessingMs": round(avg_ms, 2),
+                "estimatedFps": est_fps,
+                "recommendedCaptureWidth": recommended_width,
+                "frameNumber": sess.frame_count,
+                "activeTracks": len(sess.tracker._tracks),
+                "droppedFrames": sess.dropped_frames,
+            },
+            "sessionId": session_id,
             "engine": "python-opencv-mediapipe",
         }
+
+    def detect_obstacles(
+        self,
+        image_b64: str,
+        specialized_scan: bool = True,
+        session_id: str = "default",
+    ) -> Dict[str, Any]:
+        bgr = decode_base64_bgr(image_b64)
+        return self.detect_obstacles_from_bgr(
+            bgr,
+            specialized_scan=specialized_scan,
+            session_id=session_id,
+        )
+
+    def describe_scene(
+        self,
+        image_b64: str,
+        local_summary: str = "",
+        user_question: str = "What is in front of me?",
+        session_id: str = "default",
+        user_consent_confirmed: bool = False,
+    ) -> Dict[str, Any]:
+        bgr = decode_base64_bgr(image_b64)
+        summary = local_summary.strip()
+        if not summary:
+            local_res = self.detect_obstacles_from_bgr(bgr, specialized_scan=True, session_id=session_id)
+            dets = local_res.get("detections", [])
+            if dets:
+                summary = ", ".join(
+                    f"{d['label']} ({d['position']}, {d.get('distanceBand', 'MID')})" for d in dets[:5]
+                )
+            else:
+                summary = local_res.get("corridorAnalysis", {}).get(
+                    "freeCorridorSummary", "No clear obstacles detected in frame."
+                )
+        return self.gemini_scene.describe_scene(
+            bgr=bgr,
+            local_summary=summary,
+            user_question=user_question,
+            session_id=session_id,
+            user_consent_confirmed=user_consent_confirmed,
+        )
 
     def _detect_best_palm(self, bgr: np.ndarray) -> Optional[np.ndarray]:
         if self.palm_net is None:
