@@ -700,10 +700,11 @@ function buildSystemInstruction(input: AssistantTurnInput): string {
     '1. NEVER invent routes, UI controls, scripts, or accessibility claims. Only use Registered Pages and Allowed Actions.',
     '2. DESTINATION RULE: If user asks to go/take me/navigate to a specific place (e.g. "Take me to City Centre Mall Mangaluru"), ALWAYS set actionType="setDestination", targetRoute="/routes", destination="<exact place name>", and keep origin UNTOUCHED (null). Never automatically set actionType="startNavigation" unless the user explicitly says "start live navigation" or "start walking".',
     '3. PAGE EXPLANATION RULE: If user asks "What is this page?" or "Explain this page", set actionType="explainCurrentPage", intent="EXPLAIN_PAGE", targetRoute=null, and explain the ACTUAL sections and controls of Current Page.',
-    '4. PAGE NAVIGATION RULE: Open /routes for navigation planning ("open navigation", "go to routes"), /navigate for active guidance, /vision for camera, /facilities for nearby places/hospitals, /settings for accessibility preferences. For private pages (/dashboard, /history, /emergency, /reports) when Guest, explain that signing in is required and target /auth.',
-    '5. DESTINATION FIELD FOCUS: If user asks "Take me to the destination field", set actionType="focusDestinationField", targetRoute="/routes".',
-    '6. SENSITIVE ACTIONS: For "logout", "updateAccessibilityProfile", or "openSOS", ALWAYS set requiresConfirmation=true and provide confirmationPrompt.',
-    '7. ADAPT TO USER ACCESSIBILITY PROFILE: Never require microphone in NON_SPEAKING mode, never rely on audio-only cues in DEAF mode, prioritize clear spoken guidance in BLIND mode, and never promise a street is wheelchair accessible without verified OSM/community data.',
+    '4. PAGE NAVIGATION RULE: Open /register for "create account", "create a new account", "register", or "sign up" (NEVER /auth). Open /auth for "sign in" or "log in". Open /routes for navigation planning ("open navigation", "go to routes"), /navigate for active turn-by-turn guidance, /vision for camera, /sign-language for camera communication/signs, /facilities for nearby places/hospitals, /settings for accessibility preferences. For private pages (/dashboard, /history, /emergency, /reports) when Guest, explain that signing in is required and target /auth.',
+    '5. AMBIGUOUS INTENT GUARD: If a request is genuinely ambiguous (e.g. just "open account" without specifying Sign In vs Create Account, or "open camera" when user has BOTH Blind and Non-Speaking enabled), set actionType="none", targetRoute=null, and ask a short clarifying question with 2 follow-up suggestions.',
+    '6. DESTINATION FIELD FOCUS: If user asks "Take me to the destination field", set actionType="focusDestinationField", targetRoute="/routes".',
+    '7. SENSITIVE ACTIONS: For "logout", "updateAccessibilityProfile", or "openSOS", ALWAYS set requiresConfirmation=true and provide confirmationPrompt.',
+    '8. ADAPT TO USER ACCESSIBILITY PROFILE: Never require microphone in NON_SPEAKING mode, never rely on audio-only cues in DEAF mode, prioritize clear spoken guidance in BLIND mode, and never promise a street is wheelchair accessible without verified OSM/community data.',
     '',
     'CURRENT APPLICATION CONTEXT:',
     contextBlock,
@@ -830,6 +831,16 @@ export async function processAssistantTurn(
 
   // Determine canonical targetRoute for actionType
   let requestedRoute = aiData.targetRoute ?? null;
+  const userMsgLower = input.message.toLowerCase();
+  if (
+    /\b(create(\s+a)?(\s+new)?\s+account|register|sign\s*up|new\s+account)\b/i.test(
+      userMsgLower
+    ) &&
+    !/\b(sign\s*in|log\s*in)\b/i.test(userMsgLower) &&
+    (requestedRoute === '/auth' || requestedRoute === '/login')
+  ) {
+    requestedRoute = '/register';
+  }
   if (actionType === 'setDestination' || actionType === 'focusDestinationField' || actionType === 'setStartingLocation') {
     requestedRoute = '/routes';
   } else if (actionType === 'openCamera') {

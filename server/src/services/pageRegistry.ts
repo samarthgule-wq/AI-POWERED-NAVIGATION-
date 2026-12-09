@@ -95,7 +95,7 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
   },
   {
     route: '/auth',
-    aliases: ['login', 'sign in', 'signin', 'account'],
+    aliases: ['login', 'log in', 'sign in', 'signin'],
     title: 'Sign In',
     requiresAuth: false,
     description: 'Sign in page to restore your saved accessibility profile and synced settings.',
@@ -107,7 +107,7 @@ export const PAGE_REGISTRY: AppPageDefinition[] = [
   },
   {
     route: '/register',
-    aliases: ['create account', 'signup', 'sign up', 'register'],
+    aliases: ['create account', 'create a new account', 'new account', 'signup', 'sign up', 'register'],
     title: 'Create Account',
     requiresAuth: false,
     description:
@@ -418,14 +418,21 @@ export function validateAssistantRouteDecision(params: {
     };
   }
 
+  const trimmedQuery = (params.queryParam ?? '').trim().toLowerCase();
+  if (page.route === '/auth' && trimmedQuery.includes('tab=register')) {
+    return {
+      allowed: true,
+      finalRoute: '/register',
+      finalUrl: '/register',
+    };
+  }
+
   const qs = sanitizeRouteQueryParam(page.route, params.queryParam);
-  const baseRoute = page.route === '/register' ? '/auth' : page.route;
+  const baseRoute = page.route === '/login' ? '/auth' : page.route;
   const finalQs =
-    page.route === '/register'
-      ? 'tab=register'
-      : page.route === '/auth' && params.targetRoute === '/login'
-        ? null
-        : qs;
+    page.route === '/register' || page.route === '/login' || page.route === '/auth'
+      ? null
+      : qs;
 
   const finalUrl = finalQs ? `${baseRoute}?${finalQs}` : baseRoute;
   return {

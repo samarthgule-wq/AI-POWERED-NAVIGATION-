@@ -77,13 +77,16 @@ const DEFAULT_PROMPTS_BY_PROFILE = {
 
 const ACTION_STATUS_LABEL: Record<AssistantStatus, string> = {
   IDLE: 'Ready',
+  INITIALIZING: 'Initializing',
   LISTENING: 'Listening',
-  UNDERSTANDING: 'Understanding',
-  PREPARING_ACTION: 'Preparing Action',
-  PERFORMING_ACTION: 'Performing Action',
+  HEARING: 'Hearing you',
+  UNDERSTANDING: 'Processing',
+  PREPARING_ACTION: 'Processing',
+  PERFORMING_ACTION: 'Opening target',
+  RESPONDING: 'Responding',
   COMPLETED: 'Completed',
   NEEDS_CONFIRMATION: 'Needs Confirmation',
-  FAILED: 'Failed',
+  FAILED: 'Error',
 };
 
 function AssistantOrb({
@@ -154,6 +157,7 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
     wakeListeningActive,
     wakeWordError,
     micPermissionDenied,
+    micPermissionStatus,
     globalHostMounted,
     registerGlobalHost,
     isOpen,
@@ -193,10 +197,13 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
   const [errorRetryable, setErrorRetryable] = useState(false);
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
   const [geminiHealth, setGeminiHealth] = useState<GeminiHealthStatus | null>(null);
+  const [liveTranscript, setLiveTranscript] = useState<string>('');
+  const [actionTrail, setActionTrail] = useState<string[]>([]);
 
   const stopMicRef = useRef<(() => void) | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const lastSubmittedRef = useRef<{ text: string; ts: number } | null>(null);
 
   const speechRecSupported = isSpeechRecognitionSupported();
   const ttsSupported = isSpeechSynthesisSupported();
@@ -294,7 +301,10 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
           preferences.communicationPreferences?.voiceName,
         interrupt: true,
         priority: 'NAVI_RESPONSE',
-        onStart: () => setSpeaking(true),
+        onStart: () => {
+          setSpeaking(true);
+          setActionState('RESPONDING', 'Speaking response...');
+        },
         onEnd: () => {
           setSpeaking(false);
           audioPriorityManager.endNaviInteraction();
@@ -544,9 +554,20 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
   );
 
   const submitPrompt = useCallback(
-    async (rawText: string, options?: { spokenInput?: boolean }) => {
+    async (rawText: string, options?: { spokenInput?: boolean; isRetry?: boolean }) => {
       const clean = rawText.trim();
       if (!clean || thinking) return;
+
+      const now = Date.now();
+      if (
+        !options?.isRetry &&
+        lastSubmittedRef.current &&
+        lastSubmittedRef.current.text.toLowerCase() === clean.toLowerCase() &&
+        now - lastSubmittedRef.current.ts < 1200
+      ) {
+        return;
+      }
+      lastSubmittedRef.current = { text: clean, ts: now };
 
       // Cancel overlapping prior NAVI speech without prematurely releasing wake lock mid-turn
       stopSpeaking();
@@ -555,7 +576,11 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
       setErrorRetryable(false);
       setLastFailedPrompt(null);
       setInput('');
-      setActionState('UNDERSTANDING', 'Understanding your request...');
+      setActionTrail([
+        `1. Recognized command: "${clean}"`,
+        '2. Understanding request...',
+      ]);
+      setActionState('UNDERSTANDING', `Processing: "${clean}"`);
 
       const userTurn: ChatTurn = {
         id: `u-${Date.now()}`,
@@ -634,8 +659,25 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
           uiState,
         });
 
-        const rawTarget = apiRes.action?.targetUrl ?? apiRes.action?.route ?? apiRes.targetUrl;
-        const navCheck = validateClientRouteTarget(rawTarget, {
+        const rawTargetFromApi = apiRes.action?.targetUrl ?? apiRes.action?.route ?? apiRes.targetUrl;
+        const correctedRawTarget =
+          /\b(create(\s+a)?(\s+new)?\s+account|new account|register|sign\s*up)\b/i.test(clean) &&
+          !/\b(sign\s*in|log\s*in)\b/i.test(clean) &&
+          (rawTargetFromApi === '/auth' || rawTargetFromApi === '/login' || rawTargetFromApi === '/auth?tab=register')
+            ? '/register'
+            : rawTargetFromApi;
+
+        const normalizedAction =
+          correctedRawTarget && correctedRawTarget !== rawTargetFromApi
+            ? {
+                ...apiRes.action,
+                type: 'navigateToPage' as const,
+                route: correctedRawTarget,
+                targetUrl: correctedRawTarget,
+              }
+            : apiRes.action;
+
+        const navCheck = validateClientRouteTarget(correctedRawTarget, {
           isAuthenticated: Boolean(user),
           role: user?.role ?? null,
         });
@@ -645,7 +687,22 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
           ? getPageInfo(verifiedTargetUrl)?.title ?? verifiedTargetUrl
           : null;
 
-        const actionSummary = executeStructuredAction(apiRes.action, verifiedTargetUrl);
+        if (verifiedTargetUrl) {
+          setActionTrail((prev) => [
+            ...prev.slice(0, 2),
+            `3. Opening ${verifiedLabel ?? verifiedTargetUrl} (${verifiedTargetUrl})`,
+            '4. Highlighting active route control',
+          ]);
+        }
+
+        const actionSummary = executeStructuredAction(normalizedAction, verifiedTargetUrl);
+        if (actionSummary) {
+          setActionTrail((prev) => [
+            ...prev,
+            `5. Completed: ${actionSummary}`,
+            `6. Confirmed: ${verifiedLabel ?? currentPage?.title ?? 'Ready'}`,
+          ]);
+        }
         const requiresSignIn = !user && !navCheck.valid && navCheck.navigateTo === '/auth';
 
         const assistantTurn: ChatTurn = {
@@ -664,6 +721,7 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
         };
 
         setMessages((prev) => [...prev, assistantTurn]);
+        setLiveTranscript('');
         announce(apiRes.reply, { speak: false });
 
         if (config.isDeaf && config.vibrationAlerts === 'enabled') {
@@ -689,44 +747,86 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
         setErrorMsg(msg);
         setErrorRetryable(retryable);
         setLastFailedPrompt(clean);
-        setActionState('FAILED', 'Action failed — check alert below');
         void refreshGeminiHealth(true);
 
-        // Safe local fallback only if not asking an arbitrary question — never claims AI processed it
+        // Deterministic local execution fallback when Gemini is temporarily unavailable
         const safeLocal = resolveSafeOfflineAssistantCommand(
           clean,
           location.pathname,
           { isAuthenticated: Boolean(user), role: user?.role ?? null }
         );
-        if (
-          safeLocal.targetUrl ||
-          safeLocal.action?.type === 'explainCurrentPage' ||
-          safeLocal.requiresSignIn
-        ) {
-          const label = safeLocal.targetUrl
-            ? getPageInfo(safeLocal.targetUrl)?.title ?? safeLocal.targetUrl
-            : 'Current Page Walkthrough';
+        const offlineTargetCheck = validateClientRouteTarget(safeLocal.targetUrl, {
+          isAuthenticated: Boolean(user),
+          role: user?.role ?? null,
+        });
+        const verifiedOfflineUrl = offlineTargetCheck.valid ? offlineTargetCheck.navigateTo : null;
+        const offlineLabel = verifiedOfflineUrl
+          ? getPageInfo(verifiedOfflineUrl)?.title ?? verifiedOfflineUrl
+          : safeLocal.action?.type === 'explainCurrentPage'
+            ? currentPage?.title ?? 'Current Page'
+            : null;
+
+        const canExecuteOffline =
+          !safeLocal.requiresSignIn &&
+          !safeLocal.action?.requiresConfirmation &&
+          Boolean(
+            verifiedOfflineUrl ||
+              safeLocal.action?.type === 'explainCurrentPage' ||
+              safeLocal.action?.type === 'setDestination' ||
+              safeLocal.action?.type === 'setStartingLocation' ||
+              safeLocal.action?.type === 'focusDestinationField'
+          );
+
+        const offlineActionSummary = canExecuteOffline
+          ? executeStructuredAction(safeLocal.action, verifiedOfflineUrl)
+          : null;
+
+        if (canExecuteOffline || safeLocal.requiresSignIn || safeLocal.action?.type === 'none') {
+          const fallbackContent = safeLocal.requiresSignIn
+            ? safeLocal.reply
+            : canExecuteOffline
+              ? `${safeLocal.reply} (Executed in offline command mode while Gemini is unavailable.)`
+              : safeLocal.reply;
+
+          if (offlineActionSummary) {
+            setActionTrail([
+              `1. Recognized command: "${clean}"`,
+              '2. Using deterministic local intent fallback',
+              `3. Executing ${offlineLabel ?? 'action'}`,
+              `4. Completed: ${offlineActionSummary}`,
+            ]);
+          } else {
+            setActionState('FAILED', 'Action failed — check alert below');
+          }
+
           setMessages((prev) => [
             ...prev,
             {
               id: `a-fallback-${Date.now()}`,
               role: 'assistant',
-              content: safeLocal.requiresSignIn
-                ? safeLocal.reply
-                : `Gemini AI is currently unavailable. You can retry above or use the offline shortcut for ${label}:`,
-              targetUrl: safeLocal.targetUrl,
-              targetLabel: label,
+              content: fallbackContent,
+              targetUrl: verifiedOfflineUrl,
+              targetLabel: offlineLabel,
               requiresSignIn: safeLocal.requiresSignIn,
+              actionSummary: offlineActionSummary,
               timestamp: new Date().toLocaleTimeString([], {
                 hour: '2-digit',
                 minute: '2-digit',
               }),
             },
           ]);
-        }
-        if (config.isBlind || (spokenInput && voiceAllowedForTurn)) {
-          deferredSpeechResume = true;
-          speakAssistantReply(msg, spokenInput && voiceAllowedForTurn, resumeWakeAfterTurn);
+          setLiveTranscript('');
+          if (config.isBlind || (spokenInput && voiceAllowedForTurn)) {
+            deferredSpeechResume = true;
+            speakAssistantReply(fallbackContent, spokenInput && voiceAllowedForTurn, resumeWakeAfterTurn);
+          }
+        } else {
+          setActionState('FAILED', 'Error — check alert below');
+          setLiveTranscript('');
+          if (config.isBlind || (spokenInput && voiceAllowedForTurn)) {
+            deferredSpeechResume = true;
+            speakAssistantReply(msg, spokenInput && voiceAllowedForTurn, resumeWakeAfterTurn);
+          }
         }
       } finally {
         setThinking(false);
@@ -764,23 +864,35 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
     suspendWakeForTurn();
     stopMicRef.current?.();
     setErrorMsg(null);
+    setLiveTranscript('');
     setListening(true);
-    setActionState('LISTENING', 'Listening for your complete instruction...');
+    setActionState('LISTENING', 'Listening for your command...');
 
     let receivedResult = false;
     const cancel = startVoiceListener({
       lang:
         preferences.assistantPreferences?.voiceLanguage ||
         (preferences.preferredLanguage === 'en' ? 'en-US' : preferences.preferredLanguage),
+      onInterim: (partial) => {
+        setLiveTranscript(partial);
+        setActionState('HEARING', `Hearing you: "${partial}"`);
+      },
+      onNoSpeech: () => {
+        setLiveTranscript('');
+        setActionState('IDLE', 'No command heard — tap mic or say "Hey NAVI" again');
+      },
       onResult: (spoken) => {
         receivedResult = true;
+        setLiveTranscript(spoken);
         setListening(false);
+        setActionState('HEARING', `Recognized: "${spoken}"`);
         void submitPrompt(spoken, { spokenInput: true });
       },
       onError: (msg) => {
         setListening(false);
+        setLiveTranscript('');
         setErrorMsg(msg);
-        setActionState('FAILED', 'Microphone error — use text input below');
+        setActionState('FAILED', 'Error • Microphone failed — use text input below');
         audioPriorityManager.endNaviInteraction();
         resumeWakeAfterTurn();
       },
@@ -890,10 +1002,13 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
   function handleClearConversation() {
     handleStopSpeaking();
     clearMessages();
+    setLiveTranscript('');
+    setActionTrail([]);
     setErrorMsg(null);
     setLastFailedPrompt(null);
     cancelPendingAction();
     stopWalkthrough();
+    announce('Conversation cleared.', { speak: false });
   }
 
   const isWakeActivelyListening =
@@ -921,29 +1036,42 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
       geminiHealth.reachable !== false
   );
 
+  const micPermLabel =
+    micPermissionStatus === 'granted'
+      ? 'Mic: Granted'
+      : micPermissionStatus === 'denied' || micPermissionDenied
+        ? 'Mic: Denied'
+        : !speechRecSupported || micPermissionStatus === 'unsupported'
+          ? 'Mic: Unsupported'
+          : 'Mic: Permission Needed';
+
   const statusText = micPermissionDenied
-    ? 'Unavailable • Enable Microphone Permission'
+    ? 'Error • Microphone Permission Denied'
     : !speechRecSupported && !config.isNonSpeaking
       ? 'Unavailable • Type Commands Below'
-      : listening
-        ? 'Listening • Speak your instruction...'
-        : thinking
-          ? 'Processing • NAVI is thinking...'
-          : speaking
-            ? 'Speaking • Audio response active'
-            : actionStatus !== 'IDLE'
-              ? `${ACTION_STATUS_LABEL[actionStatus]} • ${statusDetail}`
-              : isWakeActivelyListening
-                ? 'Listening • Say "Hey NAVI"...'
-                : wakeWordPaused
-                  ? 'Muted'
-                  : config.isDeaf
-                    ? 'Visual Captions & Vibration Ready'
-                    : config.isNonSpeaking
-                      ? 'Text & Quick Commands Ready'
-                      : config.isBlind
-                        ? 'Voice & Audio Guide Ready'
-                        : 'NAVI Ready';
+      : actionStatus === 'INITIALIZING'
+        ? 'Initializing • Preparing microphone...'
+        : listening && liveTranscript
+          ? `Hearing you • "${liveTranscript}"`
+          : listening
+            ? 'Listening • Speak your instruction...'
+            : thinking
+              ? 'Processing • NAVI is understanding...'
+              : speaking
+                ? 'Responding • Audio response active'
+                : actionStatus !== 'IDLE'
+                  ? `${ACTION_STATUS_LABEL[actionStatus]} • ${statusDetail}`
+                  : isWakeActivelyListening
+                    ? 'Listening • Say "Hey NAVI"...'
+                    : wakeWordPaused
+                      ? 'Muted'
+                      : config.isDeaf
+                        ? 'Visual Captions & Vibration Ready'
+                        : config.isNonSpeaking
+                          ? 'Text & Quick Commands Ready'
+                          : config.isBlind
+                            ? 'Voice & Audio Guide Ready'
+                            : 'NAVI Ready';
 
   if (!isGlobalHost && globalHostMounted) {
     return null;
@@ -1104,6 +1232,19 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
                       </Badge>
                     )}
                     {!user && <Badge tone="blue">Guest Access Ready</Badge>}
+                    {!config.isNonSpeaking && (
+                      <Badge
+                        tone={
+                          micPermissionStatus === 'granted'
+                            ? 'teal'
+                            : micPermissionDenied
+                              ? 'red'
+                              : 'amber'
+                        }
+                      >
+                        {micPermLabel}
+                      </Badge>
+                    )}
                     {audioSnapshot.duckingActive && (
                       <Badge tone="orange">Guidance Ducked for NAVI</Badge>
                     )}
@@ -1195,6 +1336,29 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
                   <p className="text-[11px] text-amber-950 bg-amber-50 border border-amber-300 rounded-lg px-2 py-1 dark:bg-amber-950/60 dark:border-amber-700 dark:text-amber-100 font-medium">
                     {wakeWordError}
                   </p>
+                )}
+
+                {liveTranscript && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="rounded-xl border border-sky-400/50 bg-sky-50 px-2.5 py-1.5 text-[11px] text-sky-950 dark:bg-sky-950/50 dark:text-sky-100 font-semibold"
+                  >
+                    {listening ? 'Hearing you:' : 'Recognized command:'} &ldquo;{liveTranscript}&rdquo;
+                  </div>
+                )}
+
+                {actionTrail.length > 0 && (
+                  <div
+                    aria-label="Assistant action execution steps"
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)] space-y-0.5"
+                  >
+                    {actionTrail.slice(-3).map((step, idx) => (
+                      <p key={`${idx}-${step}`} className="truncate font-medium">
+                        {step}
+                      </p>
+                    ))}
+                  </div>
                 )}
 
                 {geminiHealth?.status && geminiHealth.status !== 'READY' && (
@@ -1447,7 +1611,7 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() => void submitPrompt(lastFailedPrompt)}
+                        onClick={() => void submitPrompt(lastFailedPrompt, { isRetry: true })}
                       >
                         <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                         Retry

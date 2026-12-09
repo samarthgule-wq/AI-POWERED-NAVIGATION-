@@ -1502,4 +1502,251 @@ describe('NAVIGUIDE AI Upgrade — Geocoding, Gemini Voice Assistant & Profile A
 
     Reflect.deleteProperty(window as unknown as Record<string, unknown>, 'SpeechRecognition');
   });
+
+  it('routes "Create a new account" strictly to Create Account (never Sign In), executes navigation when Gemini is unavailable, asks clarification on ambiguity, and enforces single mic session + Settings toggle + Non-Speaking', async () => {
+    let activeRecSessions = 0;
+    let peakActiveRecSessions = 0;
+    const instances: Array<{
+      continuous: boolean;
+      interimResults: boolean;
+      onresult: ((e: unknown) => void) | null;
+      onerror: ((e: { error: string }) => void) | null;
+      onend: (() => void) | null;
+      start: ReturnType<typeof vi.fn>;
+      stop: ReturnType<typeof vi.fn>;
+    }> = [];
+
+    class SingleSessionSpeechRecognition {
+      lang = 'en-US';
+      continuous = false;
+      interimResults = false;
+      maxAlternatives = 1;
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: ((e: { error: string }) => void) | null = null;
+      onend: (() => void) | null = null;
+      private started = false;
+      start = vi.fn(() => {
+        if (!this.started) {
+          this.started = true;
+          activeRecSessions += 1;
+          peakActiveRecSessions = Math.max(peakActiveRecSessions, activeRecSessions);
+        }
+      });
+      stop = vi.fn(() => {
+        if (this.started) {
+          this.started = false;
+          activeRecSessions = Math.max(0, activeRecSessions - 1);
+        }
+        this.onend?.();
+      });
+      constructor() {
+        instances.push(this);
+      }
+    }
+
+    Object.defineProperty(window, 'SpeechRecognition', {
+      configurable: true,
+      writable: true,
+      value: SingleSessionSpeechRecognition,
+    });
+
+    speakMock.mockImplementation((utt: { text?: string; onstart?: () => void; onend?: () => void }) => {
+      utt?.onstart?.();
+      window.setTimeout(() => utt?.onend?.(), 5);
+    });
+
+    let simulateGeminiOffline = false;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (inputUrl, init) => {
+      const url = String(inputUrl);
+      if (url.includes('/assistant/status') || url.includes('/assistant/health')) {
+        return new Response(
+          JSON.stringify({
+            configured: true,
+            envKeyPresent: true,
+            reachable: !simulateGeminiOffline,
+            status: simulateGeminiOffline ? 'NETWORK_FAILURE' : 'READY',
+            model: 'gemini-3.5-flash-lite',
+            message: simulateGeminiOffline ? 'Gemini offline' : 'Gemini ready',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/assistant/chat') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { message: string };
+        if (simulateGeminiOffline) {
+          return new Response(
+            JSON.stringify({ error: 'Gemini temporarily unreachable', retryable: true }),
+            { status: 503 }
+          );
+        }
+        if (/create a new account/i.test(body.message)) {
+          // Simulate upstream model suggesting legacy /auth: client + server registry guard MUST open /register (Create Account)
+          return new Response(
+            JSON.stringify({
+              reply: 'Opening the Create Account page so you can register a new NAVIGUIDE AI account.',
+              intent: 'NAVIGATE',
+              action: {
+                type: 'navigateToPage',
+                route: '/auth',
+                targetUrl: '/auth?tab=register',
+              },
+              targetRoute: '/auth',
+              targetUrl: '/auth?tab=register',
+              shouldSpeak: true,
+            }),
+            { status: 200 }
+          );
+        }
+        if (/open sign in/i.test(body.message)) {
+          return new Response(
+            JSON.stringify({
+              reply: 'Opening Sign In.',
+              intent: 'NAVIGATE',
+              action: { type: 'navigateToPage', route: '/auth', targetUrl: '/auth' },
+              targetRoute: '/auth',
+              targetUrl: '/auth',
+              shouldSpeak: true,
+            }),
+            { status: 200 }
+          );
+        }
+        if (/open account$/i.test(body.message.trim())) {
+          return new Response(
+            JSON.stringify({
+              reply: 'Would you like to open Sign In or Create Account?',
+              intent: 'ANSWER_QUESTION',
+              action: { type: 'none', route: null, targetUrl: null },
+              targetRoute: null,
+              targetUrl: null,
+              followUpSuggestions: ['Open Sign In', 'Create a new account'],
+              shouldSpeak: false,
+            }),
+            { status: 200 }
+          );
+        }
+        if (/open settings/i.test(body.message)) {
+          return new Response(
+            JSON.stringify({
+              reply: 'Opening your Settings.',
+              intent: 'NAVIGATE',
+              action: { type: 'openSettings', route: '/settings', targetUrl: '/settings' },
+              targetRoute: '/settings',
+              targetUrl: '/settings',
+              shouldSpeak: false,
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            reply: 'Asking for clarification.',
+            intent: 'ANSWER_QUESTION',
+            action: { type: 'none', route: null, targetUrl: null },
+            targetRoute: null,
+            targetUrl: null,
+            shouldSpeak: false,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderWithProviders(
+      '/',
+      <>
+        <Routes>
+          <Route path="/" element={<div data-testid="home-screen">Home Landing</div>} />
+          <Route path="/auth" element={<AuthPage />} />
+          <Route path="/register" element={<AuthPage defaultMode="register" />} />
+          <Route path="/routes" element={<div data-testid="routes-screen">Route Planner</div>} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/admin" element={<div data-testid="admin-screen">Admin Blocked</div>} />
+        </Routes>
+        <AiAssistantWidget isGlobalHost />
+      </>
+    );
+
+    await screen.findByTestId('home-screen');
+    await waitFor(() => expect(instances.length).toBeGreaterThanOrEqual(1));
+    expect(peakActiveRecSessions).toBeLessThanOrEqual(1);
+
+    // 1. Open assistant as guest and test "Create a new account"
+    fireEvent.click(screen.getByRole('button', { name: /Open NAVIGUIDE AI Assistant/i }));
+    const input = screen.getByLabelText(/Ask NAVIGUIDE AI Assistant/i);
+
+    fireEvent.change(input, { target: { value: 'Create a new account' } });
+    fireEvent.click(screen.getByRole('button', { name: /Send message to AI assistant/i }));
+
+    // Actual Create Account heading renders with ZERO premature validation error AND zero "Opened Sign In" mismatch
+    await screen.findByRole('heading', { name: /Create your account/i });
+    expect(screen.getAllByText(/Opened Create Account/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('button', { name: /Open Create Account/i })).toBeTruthy();
+    expect(screen.queryByText(/Opened Sign In/i)).toBeNull();
+    expect(screen.queryByText(/Validation failed/i)).toBeNull();
+
+    // 2. Test "Open Sign In" switches cleanly to Sign In
+    fireEvent.change(input, { target: { value: 'Open Sign In' } });
+    fireEvent.click(screen.getByRole('button', { name: /Send message to AI assistant/i }));
+    await screen.findByRole('heading', { name: /Sign in to NAVIGUIDE/i });
+    expect(screen.getAllByText(/Opened Sign In/i).length).toBeGreaterThanOrEqual(1);
+
+    // 3. Switch to Gemini offline mode -> "Open navigation" and "Explain this page" STILL work deterministically!
+    simulateGeminiOffline = true;
+    fireEvent.change(input, { target: { value: 'Open navigation' } });
+    fireEvent.click(screen.getByRole('button', { name: /Send message to AI assistant/i }));
+    await screen.findByTestId('routes-screen');
+
+    fireEvent.change(input, { target: { value: 'Explain this page' } });
+    fireEvent.click(screen.getByRole('button', { name: /Send message to AI assistant/i }));
+    await screen.findByText(/Guiding Section/i);
+
+    // 4. Ambiguous "open account" asks clarification rather than wrongly navigating
+    fireEvent.change(input, { target: { value: 'open account' } });
+    fireEvent.click(screen.getByRole('button', { name: /Send message to AI assistant/i }));
+    await screen.findByText(/open Sign In.*Create Account/i);
+
+    // 5. Unauthorized admin route cannot be opened by guest
+    fireEvent.change(input, { target: { value: 'open admin' } });
+    fireEvent.click(screen.getByRole('button', { name: /Send message to AI assistant/i }));
+    await screen.findByText(/Sign in or create an account to use/i);
+    expect(screen.queryByTestId('admin-screen')).toBeNull();
+
+    // 6. Live interim transcript displays "Hearing you" before command execution & respects single mic lock
+    simulateGeminiOffline = false;
+    fireEvent.click(screen.getByRole('button', { name: /Speak voice command/i }));
+    await waitFor(() => {
+      expect(instances.some((r) => !r.continuous)).toBe(true);
+      expect(peakActiveRecSessions).toBe(1);
+    });
+    const singleMicRec = instances.filter((r) => !r.continuous).slice(-1)[0];
+    singleMicRec.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: false, 0: { transcript: 'open settings' } }],
+    });
+    await screen.findByText(/Hearing you:/i);
+    singleMicRec.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: 'open settings' } }],
+    });
+    await screen.findByText(/NAVI Voice Assistant & Camera AI/i);
+
+    // 7. Disable and re-enable Hey NAVI in Settings
+    const wakeSwitch = screen.getByRole('switch', { name: /Wake Phrase Detection/i });
+    const settingsForm = wakeSwitch.closest('form')!;
+    const countBeforeToggle = instances.filter((r) => r.continuous).length;
+    fireEvent.click(wakeSwitch); // turn OFF
+    fireEvent.submit(settingsForm);
+    await screen.findByText(/Accessibility settings saved locally/i);
+    await waitFor(() => {
+      expect(screen.queryByText(/Hey NAVI: Listening/i)).toBeNull();
+    });
+    fireEvent.click(wakeSwitch); // turn BACK ON
+    fireEvent.submit(settingsForm);
+    await waitFor(() => {
+      expect(instances.filter((r) => r.continuous).length).toBeGreaterThan(countBeforeToggle);
+    });
+
+    Reflect.deleteProperty(window as unknown as Record<string, unknown>, 'SpeechRecognition');
+  });
 });

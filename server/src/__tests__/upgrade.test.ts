@@ -381,6 +381,35 @@ test('Assistant API supports public guest NAVI access, protects private user end
   assert.equal(unauthProtected.allowed, false);
   assert.equal(unauthProtected.finalRoute, '/auth');
 
+  // /register always stays /register (Create Account) and never converts to Sign In (/auth)
+  const registerCheck = validateAssistantRouteDecision({
+    targetRoute: '/register',
+    isAuthenticated: false,
+    userRole: 'USER',
+  });
+  assert.equal(registerCheck.allowed, true);
+  assert.equal(registerCheck.finalRoute, '/register');
+  assert.equal(registerCheck.finalUrl, '/register');
+
+  // Even if model outputs /auth for "Create a new account", deterministic safety guard corrects to /register
+  const correctedCreateTurn = await processAssistantTurn(
+    {
+      message: 'Create a new account',
+      currentPath: '/',
+      user: null,
+    },
+    async () =>
+      JSON.stringify({
+        reply: 'Opening Create Account.',
+        intent: 'NAVIGATE',
+        actionType: 'navigateToPage',
+        targetRoute: '/auth',
+        followUpSuggestions: ['Sign in instead'],
+      })
+  );
+  assert.equal(correctedCreateTurn.targetRoute, '/register');
+  assert.equal(correctedCreateTurn.targetUrl, '/register');
+
   // processAssistantTurn with mocked Gemini SDK response: validates JSON, preserves privacy, adapts to Blind/Deaf/Non-Speaking
   let capturedSystemPrompt = '';
   const blindUser: import('../types/domain.js').PublicUser = {

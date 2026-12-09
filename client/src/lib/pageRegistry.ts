@@ -332,6 +332,9 @@ export function normalizeClientPath(path: string): string {
 }
 
 export function getPageInfo(path: string): ClientPageInfo | null {
+  if (/tab=register/i.test(path)) {
+    return CLIENT_PAGE_REGISTRY.find((p) => p.route === '/register') ?? null;
+  }
   const clean = normalizeClientPath(path);
   return CLIENT_PAGE_REGISTRY.find((p) => p.route === clean) ?? null;
 }
@@ -353,6 +356,9 @@ export function validateClientRouteTarget(
     };
   }
   const [pathname, query = ''] = trimmed.split('?');
+  if (/tab=register/i.test(query) && normalizeClientPath(pathname) === '/auth') {
+    return { valid: true, navigateTo: '/register' };
+  }
   const page = getPageInfo(pathname);
   if (!page) {
     return {
@@ -376,7 +382,7 @@ export function validateClientRouteTarget(
     };
   }
   if (page.route === '/register') {
-    return { valid: true, navigateTo: '/auth?tab=register' };
+    return { valid: true, navigateTo: '/register' };
   }
   if (page.route === '/login') {
     return { valid: true, navigateTo: '/auth' };
@@ -487,7 +493,7 @@ export function resolveSafeOfflineAssistantCommand(
   if (
     destMatch &&
     destMatch[1].trim().length >= 2 &&
-    !/^(home|login|sign in|register|create account|dashboard|routes|route planner|settings|preferences|camera|vision|emergency|sos|facilities|nearby|reports|history|sign language|admin)$/i.test(
+    !/^(home|login|sign in|register|create account|create a new account|dashboard|navigation|routes|route planner|settings|preferences|camera|vision|emergency|sos|facilities|nearby|reports|history|sign language|camera communication|admin)$/i.test(
       destMatch[1].trim()
     )
   ) {
@@ -518,6 +524,16 @@ export function resolveSafeOfflineAssistantCommand(
     };
   }
 
+  if (
+    /^(?:open\s+|go\s+to\s+)?(?:my\s+)?account[.!?]*$/i.test(trimmed)
+  ) {
+    return {
+      reply: 'Would you like to open Sign In for an existing account or Create Account to register?',
+      targetUrl: null,
+      action: { type: 'none' },
+    };
+  }
+
   const intentRoutes: Array<{
     pattern: RegExp;
     url: string;
@@ -526,13 +542,14 @@ export function resolveSafeOfflineAssistantCommand(
     requiresConfirmation?: boolean;
     confirmationPrompt?: string;
   }> = [
-    { pattern: /\b(register|create account|sign up|signup)\b/i, url: '/register', label: 'Create Account', actionType: 'navigateToPage' },
+    { pattern: /\b(register|create(\s+a)?(\s+new)?\s+account|new account|sign up|signup)\b/i, url: '/register', label: 'Create Account', actionType: 'navigateToPage' },
     { pattern: /\b(login|log in|sign in|signin)\b/i, url: '/auth', label: 'Sign In', actionType: 'navigateToPage' },
     { pattern: /\b(home|landing)\b/i, url: '/', label: 'Home', actionType: 'navigateToPage' },
     { pattern: /\b(dashboard|workspace)\b/i, url: '/dashboard', label: 'Dashboard', actionType: 'navigateToPage' },
     { pattern: /\b(hospital|clinic|medical)\b/i, url: '/facilities?category=HOSPITAL', label: 'Nearby Hospitals', actionType: 'navigateToPage' },
     { pattern: /\b(restroom|toilet|bathroom)\b/i, url: '/facilities?category=ACCESSIBLE_RESTROOM', label: 'Nearby Restrooms', actionType: 'navigateToPage' },
     { pattern: /\b(facilities|nearby|places)\b/i, url: '/facilities', label: 'Nearby Accessible Places', actionType: 'navigateToPage' },
+    { pattern: /\b(camera communication|sign language|signs|communication assistance|gesture)\b/i, url: '/sign-language', label: 'Camera Communication & Sign Assistant', actionType: 'navigateToPage' },
     { pattern: /\b(camera|vision|obstacle)\b/i, url: '/vision', label: 'AI Vision Assistant', actionType: 'openCamera' },
     {
       pattern: /\b(emergency|sos)\b/i,
@@ -543,11 +560,10 @@ export function resolveSafeOfflineAssistantCommand(
       confirmationPrompt: 'Open the Emergency SOS assistance page now?',
     },
     { pattern: /\b(live navigation|navigate page)\b/i, url: '/navigate', label: 'Live Navigation', actionType: 'navigateToPage' },
-    { pattern: /\b(routes?|route planner|find my destination)\b/i, url: '/routes', label: 'Accessible Route Planner', actionType: 'navigateToPage' },
+    { pattern: /\b(open navigation|navigation page|navigation|routes?|route planner|find my destination)\b/i, url: '/routes', label: 'Accessible Route Planner', actionType: 'navigateToPage' },
     { pattern: /\b(settings|preference|profile|accessibility|voice guidance)\b/i, url: '/settings', label: 'Profile & Settings', actionType: 'openSettings' },
     { pattern: /\b(report|barrier)\b/i, url: '/reports', label: 'Community Reports', actionType: 'navigateToPage' },
     { pattern: /\b(history|past trips)\b/i, url: '/history', label: 'Navigation History', actionType: 'navigateToPage' },
-    { pattern: /\b(sign language|signs|communication assistance|camera communication|gesture)\b/i, url: '/sign-language', label: 'Camera Communication & Sign Assistant', actionType: 'navigateToPage' },
   ];
 
   for (const item of intentRoutes) {

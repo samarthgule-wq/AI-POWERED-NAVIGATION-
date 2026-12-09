@@ -71,11 +71,17 @@ export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (searchParams.get('tab') === 'register' || location.pathname === '/register') {
-      setMode('register');
-    } else if (location.pathname === '/login') {
-      setMode('login');
-    }
+    const wantsRegister =
+      searchParams.get('tab') === 'register' || location.pathname === '/register';
+    const nextMode: 'login' | 'register' = wantsRegister ? 'register' : 'login';
+    setMode((prev) => {
+      if (prev !== nextMode) {
+        setError(null);
+        setFieldErrors({});
+        setSuccessMsg(null);
+      }
+      return nextMode;
+    });
   }, [searchParams, location.pathname]);
   const rawFrom = (location.state as { from?: string } | null)?.from;
   const from =

@@ -19,6 +19,8 @@ export function getAvailableVoices(): SpeechSynthesisVoice[] {
   }
 }
 
+let clearSpeechWatchdog: (() => void) | null = null;
+
 function dispatchUtterance(
   text: string,
   priority: AudioChannelPriority,
@@ -34,6 +36,9 @@ function dispatchUtterance(
 ): boolean {
   if (!isSpeechSynthesisSupported() || !text.trim()) return false;
   try {
+    clearSpeechWatchdog?.();
+    clearSpeechWatchdog = null;
+
     const requestedVolume = options?.volume ?? 85;
     const effectiveVolume = audioPriorityManager.computeEffectiveVolume(priority, requestedVolume);
     const shouldInterrupt =
@@ -55,14 +60,36 @@ function dispatchUtterance(
       if (matched) utterance.voice = matched;
     }
 
-    audioPriorityManager.markSpeechStarted(priority);
-    utterance.onstart = () => {
-      audioPriorityManager.markSpeechStarted(priority);
-      options?.onStart?.();
-    };
+    let finished = false;
+    let started = false;
+    // Watchdog guarantees onEnd runs even if browser TTS autoplay policy drops onend/onerror
+    const maxWaitMs = Math.max(4500, Math.min(18000, text.length * 105));
+    const watchdogTimer = window.setTimeout(() => {
+      handleFinish();
+    }, maxWaitMs);
+
     const handleFinish = () => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(watchdogTimer);
+      clearSpeechWatchdog = null;
       audioPriorityManager.markSpeechEnded(priority);
       options?.onEnd?.();
+    };
+
+    clearSpeechWatchdog = () => {
+      finished = true;
+      window.clearTimeout(watchdogTimer);
+      clearSpeechWatchdog = null;
+      audioPriorityManager.markSpeechEnded(priority);
+    };
+
+    audioPriorityManager.markSpeechStarted(priority);
+    utterance.onstart = () => {
+      if (finished || started) return;
+      started = true;
+      audioPriorityManager.markSpeechStarted(priority);
+      options?.onStart?.();
     };
     utterance.onend = handleFinish;
     utterance.onerror = handleFinish;
@@ -70,6 +97,8 @@ function dispatchUtterance(
     window.speechSynthesis.speak(utterance);
     return true;
   } catch {
+    clearSpeechWatchdog?.();
+    clearSpeechWatchdog = null;
     audioPriorityManager.markSpeechEnded(priority);
     return false;
   }
@@ -132,6 +161,8 @@ export function resumeSpeaking(): void {
 
 export function stopSpeaking(): void {
   if (isSpeechSynthesisSupported()) {
+    clearSpeechWatchdog?.();
+    clearSpeechWatchdog = null;
     window.speechSynthesis.cancel();
   }
 }
@@ -229,6 +260,8 @@ export async function getMicrophonePermissionState(): Promise<MicrophonePermissi
 export function startVoiceListener(callbacks: {
   lang?: string;
   onResult: (transcript: string) => void;
+  onInterim?: (partialTranscript: string) => void;
+  onNoSpeech?: () => void;
   onError: (message: string) => void;
   onEnd: () => void;
 }): (() => void) | null {
@@ -241,11 +274,14 @@ export function startVoiceListener(callbacks: {
   const recognition = new SpeechRec();
   recognition.lang = callbacks.lang ?? 'en-US';
   recognition.continuous = false;
-  recognition.interimResults = false;
+  recognition.interimResults = true;
   recognition.maxAlternatives = 1;
 
   let finished = false;
-  let gotResult = false;
+  let deliveredResult = false;
+  let hadError = false;
+  let latestInterim = '';
+
   const timeoutId = window.setTimeout(() => {
     if (!finished) {
       try {
@@ -256,22 +292,57 @@ export function startVoiceListener(callbacks: {
     }
   }, 12000);
 
+  const deliverOnce = (text: string) => {
+    const clean = text.trim();
+    if (!clean || deliveredResult) return;
+    deliveredResult = true;
+    callbacks.onResult(clean);
+  };
+
   const finalize = () => {
     if (finished) return;
     finished = true;
     window.clearTimeout(timeoutId);
+    if (!deliveredResult && !hadError) {
+      if (latestInterim.trim()) {
+        deliverOnce(latestInterim);
+      } else {
+        callbacks.onNoSpeech?.();
+      }
+    }
     callbacks.onEnd();
   };
 
   recognition.onresult = (event) => {
-    const transcript = event.results?.[0]?.[0]?.transcript ?? '';
-    if (transcript.trim()) {
-      gotResult = true;
-      callbacks.onResult(transcript.trim());
+    if (deliveredResult) return;
+    let finalChunk = '';
+    let interimChunk = '';
+    for (let i = event.resultIndex ?? 0; i < event.results.length; i++) {
+      const res = event.results[i];
+      const txt = res?.[0]?.transcript ?? '';
+      if (!txt) continue;
+      if (res?.isFinal !== false) {
+        finalChunk += `${txt} `;
+      } else {
+        interimChunk += `${txt} `;
+      }
+    }
+    if (interimChunk.trim()) {
+      latestInterim = interimChunk.trim();
+      callbacks.onInterim?.(latestInterim);
+    }
+    if (finalChunk.trim()) {
+      deliverOnce(finalChunk);
+      try {
+        recognition.stop();
+      } catch {
+        // ignore
+      }
     }
   };
   recognition.onerror = (event) => {
-    if (event.error === 'aborted' && gotResult) return;
+    if (event.error === 'aborted' && deliveredResult) return;
+    hadError = true;
     if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
       callbacks.onError('Microphone permission was denied.');
     } else if (event.error === 'no-speech') {
@@ -443,7 +514,19 @@ export function startWakeWordListener(callbacks: {
   let active = true;
   let lastWakeTs = 0;
   let restartTimer: number | null = null;
+  let coalesceTimer: number | null = null;
   let consecutiveFailures = 0;
+
+  const triggerWake = (inlineCommand: string) => {
+    if (coalesceTimer !== null) {
+      window.clearTimeout(coalesceTimer);
+      coalesceTimer = null;
+    }
+    const now = Date.now();
+    if (now - lastWakeTs < 1600) return;
+    lastWakeTs = now;
+    callbacks.onWakePhrase(inlineCommand);
+  };
 
   recognition.onresult = (event) => {
     consecutiveFailures = 0;
@@ -457,10 +540,17 @@ export function startWakeWordListener(callbacks: {
       const text = res[0]?.transcript ?? '';
       const parsed = extractWakeWordCommand(text, callbacks.sensitivity ?? 'normal');
       if (parsed.woke) {
-        const now = Date.now();
-        if (now - lastWakeTs < 1600) continue;
-        lastWakeTs = now;
-        callbacks.onWakePhrase(parsed.command);
+        // If bare interim "Hey NAVI" arrives before trailing inline command words, wait briefly to coalesce
+        if (res?.isFinal === false && !parsed.command) {
+          if (coalesceTimer === null) {
+            coalesceTimer = window.setTimeout(() => {
+              coalesceTimer = null;
+              if (active) triggerWake('');
+            }, 460);
+          }
+          continue;
+        }
+        triggerWake(parsed.command);
         return;
       }
     }
@@ -544,6 +634,10 @@ export function startWakeWordListener(callbacks: {
       if (restartTimer !== null) {
         window.clearTimeout(restartTimer);
         restartTimer = null;
+      }
+      if (coalesceTimer !== null) {
+        window.clearTimeout(coalesceTimer);
+        coalesceTimer = null;
       }
       try {
         recognition.stop();
