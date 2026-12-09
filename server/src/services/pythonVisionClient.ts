@@ -127,6 +127,14 @@ export interface PythonDescribeSceneResponse {
   error?: string;
 }
 
+export interface PythonExpressionCue {
+  faceDetected: boolean;
+  cue: string;
+  confidence: number;
+  uncertain: boolean;
+  disclaimer: string;
+}
+
 export interface PythonHandResponse {
   handDetected: boolean;
   landmarks: Array<{ x: number; y: number; z?: number }>;
@@ -135,6 +143,7 @@ export interface PythonHandResponse {
   confidence: number;
   uncertain: boolean;
   details: string;
+  expressionCue?: PythonExpressionCue;
   processingMs: number;
   engine: string;
 }
@@ -317,7 +326,7 @@ export async function describePythonScene(
 }
 
 export async function analyzePythonHands(
-  params: { imageBase64: string; motionSpanX?: number },
+  params: { imageBase64: string; motionSpanX?: number; includeExpressionCues?: boolean },
   fetchFn: typeof fetch = fetch
 ): Promise<PythonHandResponse> {
   return postPythonVision<PythonHandResponse>(
@@ -325,6 +334,7 @@ export async function analyzePythonHands(
     {
       image_base64: params.imageBase64,
       motion_span_x: Number(params.motionSpanX ?? 0),
+      include_expression_cues: Boolean(params.includeExpressionCues ?? false),
     },
     5000,
     fetchFn

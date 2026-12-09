@@ -117,6 +117,8 @@ const preferencesSchema = z.object({
       naviEnabled: z.boolean().optional(),
       wakeWordEnabled: z.boolean().optional(),
       wakePhrase: z.string().min(2).max(40).optional(),
+      wakeSensitivity: z.enum(['low', 'normal', 'high']).optional(),
+      voiceResponseEnabled: z.boolean().optional(),
       voiceLanguage: z.string().min(2).max(20).optional(),
       speechSpeed: z.number().min(0.5).max(2).optional(),
       voiceName: z.string().max(120).optional(),

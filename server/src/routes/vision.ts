@@ -33,6 +33,7 @@ const frameSchema = z.object({
   imageBase64: z.string().min(32).max(2_400_000),
   specializedScan: z.boolean().optional(),
   motionSpanX: z.number().min(0).max(2).optional(),
+  includeExpressionCues: z.boolean().optional(),
   sessionId: z.string().min(1).max(64).optional(),
 });
 
@@ -156,6 +157,7 @@ router.post(
       const result = await analyzePythonHands({
         imageBase64: parsed.data.imageBase64,
         motionSpanX: parsed.data.motionSpanX,
+        includeExpressionCues: parsed.data.includeExpressionCues,
       });
       res.json(result);
     } catch (err) {

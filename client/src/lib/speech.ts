@@ -1,3 +1,5 @@
+import { audioPriorityManager, type AudioChannelPriority } from './audioPriorityManager';
+
 export function isSpeechSynthesisSupported(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
 }
@@ -17,8 +19,9 @@ export function getAvailableVoices(): SpeechSynthesisVoice[] {
   }
 }
 
-export function speakText(
+function dispatchUtterance(
   text: string,
+  priority: AudioChannelPriority,
   options?: {
     volume?: number;
     lang?: string;
@@ -31,11 +34,19 @@ export function speakText(
 ): boolean {
   if (!isSpeechSynthesisSupported() || !text.trim()) return false;
   try {
-    if (options?.interrupt !== false) {
+    const requestedVolume = options?.volume ?? 85;
+    const effectiveVolume = audioPriorityManager.computeEffectiveVolume(priority, requestedVolume);
+    const shouldInterrupt =
+      priority === 'CRITICAL_OBSTACLE' ||
+      priority === 'SOS_EMERGENCY' ||
+      (options?.interrupt !== false && audioPriorityManager.canInterrupt(priority));
+
+    if (shouldInterrupt) {
       window.speechSynthesis.cancel();
     }
+
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.volume = Math.max(0, Math.min(1, (options?.volume ?? 85) / 100));
+    utterance.volume = Math.max(0, Math.min(1, effectiveVolume / 100));
     utterance.lang = options?.lang ?? 'en-US';
     utterance.rate = Math.max(0.5, Math.min(2, options?.rate ?? 0.98));
     if (options?.voiceName) {
@@ -43,13 +54,68 @@ export function speakText(
       const matched = voices.find((v) => v.name === options.voiceName);
       if (matched) utterance.voice = matched;
     }
-    if (options?.onStart) utterance.onstart = options.onStart;
-    if (options?.onEnd) utterance.onend = options.onEnd;
+
+    audioPriorityManager.markSpeechStarted(priority);
+    utterance.onstart = () => {
+      audioPriorityManager.markSpeechStarted(priority);
+      options?.onStart?.();
+    };
+    const handleFinish = () => {
+      audioPriorityManager.markSpeechEnded(priority);
+      options?.onEnd?.();
+    };
+    utterance.onend = handleFinish;
+    utterance.onerror = handleFinish;
+
     window.speechSynthesis.speak(utterance);
     return true;
   } catch {
+    audioPriorityManager.markSpeechEnded(priority);
     return false;
   }
+}
+
+audioPriorityManager.registerFlushHandler((item) => {
+  dispatchUtterance(item.text, item.priority, {
+    volume: item.volume,
+    lang: item.lang,
+    rate: item.rate,
+    voiceName: item.voiceName,
+    interrupt: false,
+  });
+});
+
+export function speakText(
+  text: string,
+  options?: {
+    volume?: number;
+    lang?: string;
+    rate?: number;
+    voiceName?: string;
+    interrupt?: boolean;
+    priority?: AudioChannelPriority;
+    onStart?: () => void;
+    onEnd?: () => void;
+  }
+): boolean {
+  if (!isSpeechSynthesisSupported() || !text.trim()) return false;
+  const priority: AudioChannelPriority = options?.priority ?? 'NAVIGATION_GUIDANCE';
+
+  if (audioPriorityManager.shouldDefer(priority)) {
+    // Queue latest guidance cleanly at ducked/restorable level instead of interrupting active NAVI response
+    audioPriorityManager.queueDeferredSpeech({
+      text,
+      volume: options?.volume ?? 85,
+      lang: options?.lang,
+      rate: options?.rate,
+      voiceName: options?.voiceName,
+      priority,
+      createdAt: Date.now(),
+    });
+    return true;
+  }
+
+  return dispatchUtterance(text, priority, options);
 }
 
 export function pauseSpeaking(): void {
@@ -272,15 +338,27 @@ export function startLiveSpeechTranscription(callbacks: {
   }
 }
 
-const WAKE_PHRASE_RE = /^(?:.*\b)?(?:hey|hi|ok|okay)\s+(?:navi|navy)\b[,\s:.!?-]*(.*)$/i;
+const WAKE_PHRASE_LOW_RE = /^\s*(?:hey)\s+(?:navi)\b[,\s:.!?-]*(.*)$/i;
+const WAKE_PHRASE_NORMAL_RE = /^(?:.*\b)?(?:hey|hi|ok|okay)\s+(?:navi|navy)\b[,\s:.!?-]*(.*)$/i;
+const WAKE_PHRASE_HIGH_RE =
+  /^(?:.*\b)?(?:hey|hi|ok|okay|a)\s+(?:navi|navy|navvy|naavi|nabi)\b[,\s:.!?-]*(.*)$/i;
 
-export function extractWakeWordCommand(transcript: string): {
+export function extractWakeWordCommand(
+  transcript: string,
+  sensitivity: 'low' | 'normal' | 'high' = 'normal'
+): {
   woke: boolean;
   command: string;
 } {
   const clean = transcript.trim();
   if (!clean) return { woke: false, command: '' };
-  const match = clean.match(WAKE_PHRASE_RE);
+  const pattern =
+    sensitivity === 'low'
+      ? WAKE_PHRASE_LOW_RE
+      : sensitivity === 'high'
+        ? WAKE_PHRASE_HIGH_RE
+        : WAKE_PHRASE_NORMAL_RE;
+  const match = clean.match(pattern);
   if (!match) return { woke: false, command: '' };
   return { woke: true, command: (match[1] ?? '').trim() };
 }
@@ -288,9 +366,11 @@ export function extractWakeWordCommand(transcript: string): {
 /**
  * Foreground-only local wake-word ("Hey NAVI") listener using browser SpeechRecognition.
  * Ordinary speech without the wake phrase is ignored locally and never transmitted.
+ * Automatically ignores transcripts during NAVI TTS playback echo windows.
  */
 export function startWakeWordListener(callbacks: {
   lang?: string;
+  sensitivity?: 'low' | 'normal' | 'high';
   onWakePhrase: (inlineCommand: string) => void;
   onError: (message: string, permissionDenied?: boolean) => void;
   onStatusChange: (active: boolean) => void;
@@ -307,19 +387,26 @@ export function startWakeWordListener(callbacks: {
   const recognition = new SpeechRec();
   recognition.lang = callbacks.lang ?? 'en-US';
   recognition.continuous = true;
-  recognition.interimResults = false;
+  recognition.interimResults = callbacks.sensitivity === 'high';
   recognition.maxAlternatives = 1;
 
   let active = true;
+  let lastWakeTs = 0;
 
   recognition.onresult = (event) => {
+    if (audioPriorityManager.isAssistantSpeechEchoWindow(800)) {
+      return;
+    }
     const startIdx = event.resultIndex ?? 0;
     for (let i = startIdx; i < event.results.length; i++) {
       const res = event.results[i];
-      if (!res?.isFinal) continue;
+      if (!res?.isFinal && callbacks.sensitivity !== 'high') continue;
       const text = res[0]?.transcript ?? '';
-      const parsed = extractWakeWordCommand(text);
+      const parsed = extractWakeWordCommand(text, callbacks.sensitivity ?? 'normal');
       if (parsed.woke) {
+        const now = Date.now();
+        if (now - lastWakeTs < 1400) continue;
+        lastWakeTs = now;
         callbacks.onWakePhrase(parsed.command);
       }
     }

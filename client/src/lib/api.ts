@@ -625,7 +625,11 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
-    pythonHands: (payload: { imageBase64: string; motionSpanX?: number }) =>
+    pythonHands: (payload: {
+      imageBase64: string;
+      motionSpanX?: number;
+      includeExpressionCues?: boolean;
+    }) =>
       request<PythonHandResponse>('/vision/python-hands', {
         method: 'POST',
         body: JSON.stringify(payload),

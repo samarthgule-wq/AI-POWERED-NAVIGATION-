@@ -56,6 +56,8 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
     naviEnabled: true,
     wakeWordEnabled: true,
     wakePhrase: 'Hey NAVI',
+    wakeSensitivity: 'normal',
+    voiceResponseEnabled: true,
     voiceLanguage: 'en-US',
     speechSpeed: 0.98,
     voiceName: '',
@@ -257,12 +259,22 @@ export function AccessibilityProvider({
         triggerDeviceVibration(alert.vibrationPattern);
       }
       if (alert.channels.includes('SPEECH')) {
+        const audioPriority =
+          alert.category === 'EMERGENCY'
+            ? 'SOS_EMERGENCY'
+            : alert.category === 'OBSTACLE' &&
+                (alert.severity === 'HIGH' || alert.priority === 'CRITICAL')
+              ? 'CRITICAL_OBSTACLE'
+              : alert.category === 'OBSTACLE'
+                ? 'INFO_CAMERA'
+                : 'NAVIGATION_GUIDANCE';
         speakText(alert.message, {
           volume: preferences.alertVolume,
           lang: preferences.preferredLanguage,
           rate: preferences.communicationPreferences?.speechRate ?? 0.98,
           voiceName: preferences.communicationPreferences?.voiceName,
           interrupt: alert.severity === 'HIGH' || alert.priority === 'CRITICAL',
+          priority: audioPriority,
         });
       }
 

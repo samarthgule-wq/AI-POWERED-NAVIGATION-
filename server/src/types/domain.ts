@@ -84,6 +84,8 @@ export interface AssistantPreferences {
   naviEnabled: boolean;
   wakeWordEnabled: boolean;
   wakePhrase: string;
+  wakeSensitivity?: 'low' | 'normal' | 'high';
+  voiceResponseEnabled?: boolean;
   voiceLanguage: string;
   speechSpeed: number;
   voiceName: string;

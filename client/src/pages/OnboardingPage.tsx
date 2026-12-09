@@ -20,6 +20,7 @@ import type {
 import { useAuth } from '../contexts/AuthContext';
 import { useAccessibility } from '../contexts/AccessibilityContext';
 import { NaviGuideLogo } from '../components/brand/NaviGuideLogo';
+import { AiAssistantWidget } from '../components/assistant/AiAssistantWidget';
 import {
   Badge,
   Button,
@@ -741,6 +742,7 @@ export function OnboardingPage() {
           </div>
         )}
       </div>
+      <AiAssistantWidget />
     </div>
   );
 }

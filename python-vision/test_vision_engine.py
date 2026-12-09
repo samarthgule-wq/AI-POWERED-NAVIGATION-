@@ -467,6 +467,50 @@ class Phase12PerceptionAndSafetyTests(unittest.TestCase):
         res = engine.detect_obstacles_from_bgr(frame, session_id="lat-test")
         self.assertEqual(res["metrics"]["recommendedCaptureWidth"], 480)
 
+    def test_18_obstruction_wording_pointing_gestures_and_face_cues(self):
+        from face_cues import analyze_observable_face_cues
+
+        # Obstructed / dark frame starts explicitly with requested safe instruction
+        dark = np.full((240, 320, 3), 8, dtype=np.uint8)
+        vis = analyze_camera_visibility(dark)
+        self.assertEqual(vis["status"], "BLOCKED")
+        self.assertIn("Camera view is obstructed. Please adjust your phone.", vis["message"])
+
+        # Pointing Left & Pointing Right gestures via index finger vector
+        base_hand = [{"x": 0.5, "y": 0.65, "z": 0.0} for _ in range(21)]
+        base_hand[0] = {"x": 0.5, "y": 0.72, "z": 0.0}
+        base_hand[2] = {"x": 0.48, "y": 0.68, "z": 0.0}
+        base_hand[3] = {"x": 0.48, "y": 0.67, "z": 0.0}
+        base_hand[4] = {"x": 0.50, "y": 0.68, "z": 0.0}
+        base_hand[5] = {"x": 0.46, "y": 0.56, "z": 0.0}
+        base_hand[6] = {"x": 0.38, "y": 0.56, "z": 0.0}
+        base_hand[7] = {"x": 0.30, "y": 0.56, "z": 0.0}
+        base_hand[8] = {"x": 0.22, "y": 0.56, "z": 0.0}
+        base_hand[9] = {"x": 0.50, "y": 0.56, "z": 0.0}
+        left_res = classify_hand_landmarks_py(base_hand, motion_span_x=0.0)
+        self.assertEqual(left_res["gesture"], "Pointing Left")
+        self.assertEqual(left_res["phrase"], "Look or go left.")
+
+        right_hand = [dict(pt) for pt in base_hand]
+        right_hand[5] = {"x": 0.54, "y": 0.56, "z": 0.0}
+        right_hand[6] = {"x": 0.62, "y": 0.56, "z": 0.0}
+        right_hand[7] = {"x": 0.70, "y": 0.56, "z": 0.0}
+        right_hand[8] = {"x": 0.78, "y": 0.56, "z": 0.0}
+        right_res = classify_hand_landmarks_py(right_hand, motion_span_x=0.0)
+        self.assertEqual(right_res["gesture"], "Pointing Right")
+
+        # Ambiguous hand pose returns requested unclear prompt safely
+        ambig = [{"x": 0.5, "y": 0.5, "z": 0.0} for _ in range(21)]
+        uncertain_res = classify_hand_landmarks_py(ambig)
+        self.assertTrue(uncertain_res["uncertain"])
+        self.assertIn("Gesture not recognized clearly", uncertain_res["details"])
+
+        # Facial-expression cue analyzer stays strictly uncertain and performs zero face ID
+        blank = np.full((180, 240, 3), 120, dtype=np.uint8)
+        cue_res = analyze_observable_face_cues(blank)
+        self.assertTrue(cue_res["uncertain"])
+        self.assertIn("feelings", cue_res["disclaimer"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()

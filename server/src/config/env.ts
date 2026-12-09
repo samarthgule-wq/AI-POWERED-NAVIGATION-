@@ -17,7 +17,9 @@ function cleanEnvValue(raw: string | undefined): string {
 }
 
 const VALID_GEMINI_MODEL_RE = /^gemini-[a-z0-9.-]{2,45}$/i;
-const rawGeminiKey = cleanEnvValue(process.env.GEMINI_API_KEY);
+const PLACEHOLDER_KEY_RE = /^(your[_-]?gemini[_-]?api[_-]?key|placeholder|changeme)/i;
+const rawKeyCandidate = cleanEnvValue(process.env.GEMINI_API_KEY);
+const rawGeminiKey = PLACEHOLDER_KEY_RE.test(rawKeyCandidate) ? '' : rawKeyCandidate;
 const rawGeminiModel = cleanEnvValue(process.env.GEMINI_MODEL);
 const safeGeminiModel =
   rawGeminiModel && VALID_GEMINI_MODEL_RE.test(rawGeminiModel)

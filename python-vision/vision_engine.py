@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 from alert_manager import VoiceAlertManager
+from face_cues import analyze_observable_face_cues
 from gemini_scene import PythonGeminiSceneService
 from path_analyzer import (
     analyze_walking_corridor,
@@ -162,17 +163,17 @@ def analyze_camera_visibility(
     if brightness < 20.0 or (contrast_std < 12.0 and edge_density < 0.015):
         status = "BLOCKED"
         message = (
-            "Camera lens appears covered or blocked. Please remove your hand, finger, or cover from the rear camera."
+            "Camera view is obstructed. Please adjust your phone. Lens appears covered or blocked."
         )
     elif brightness < 30.0:
         status = "TOO_DARK"
         message = (
-            "Surroundings are too dark to see clearly. Move to a brighter area or make sure the camera is uncovered."
+            "Camera view is obstructed. Please adjust your phone. Surroundings are too dark to see clearly."
         )
     elif not has_object_detections and contrast_std < 16.0 and edge_density < 0.022:
         status = "TOO_CLOSE"
         message = (
-            "Surroundings are not visible because the camera is facing a blank wall or is too close. Step back and point straight ahead."
+            "Camera view is obstructed. Please adjust your phone. Step back from any close surface and point straight ahead."
         )
     elif (
         not has_object_detections
@@ -183,7 +184,7 @@ def analyze_camera_visibility(
     ):
         status = "POINTING_UP"
         message = (
-            "Camera appears angled too far up toward the ceiling or sky. Tilt the phone slightly down so it faces straight ahead at chest height."
+            "Camera view is obstructed. Please adjust your phone. Tilt the phone slightly down toward the path ahead."
         )
     elif (
         not has_object_detections
@@ -194,12 +195,12 @@ def analyze_camera_visibility(
     ):
         status = "POINTING_DOWN"
         message = (
-            "Camera appears angled down toward the ground. Lift and tilt the phone upright so the camera faces straight ahead."
+            "Camera view is obstructed. Please adjust your phone. Lift the phone upright so it faces forward."
         )
     elif small_sharpness < 18.0 and edge_density < 0.025:
         status = "BLURRY"
         message = (
-            "Camera frame appears blurry. Please hold the phone steady at chest height."
+            "Camera view is obstructed. Please adjust your phone. Hold the phone steady at chest height."
         )
 
     return {
@@ -387,6 +388,27 @@ def classify_hand_landmarks_py(
         }
 
     if index_open and not middle_open and not ring_open and not pinky_open and not thumb_out:
+        idx_tip = landmarks[8]
+        dx_idx = idx_tip["x"] - index_mcp["x"]
+        dy_idx = idx_tip["y"] - index_mcp["y"]
+        if abs(dx_idx) > palm_scale * 0.52 and abs(dx_idx) > abs(dy_idx) * 1.15:
+            if dx_idx < 0:
+                return {
+                    "handDetected": True,
+                    "gesture": "Pointing Left",
+                    "phrase": "Look or go left.",
+                    "confidence": 0.84,
+                    "uncertain": False,
+                    "details": "Python CV: Index finger pointing left detected.",
+                }
+            return {
+                "handDetected": True,
+                "gesture": "Pointing Right",
+                "phrase": "Look or go right.",
+                "confidence": 0.84,
+                "uncertain": False,
+                "details": "Python CV: Index finger pointing right detected.",
+            }
         return {
             "handDetected": True,
             "gesture": "Help",
@@ -402,7 +424,7 @@ def classify_hand_landmarks_py(
         "phrase": "",
         "confidence": 0.44,
         "uncertain": True,
-        "details": "Python CV detected hand landmarks, but pose is ambiguous.",
+        "details": "Gesture not recognized clearly. Please try again or type your message.",
     }
 
 
@@ -1002,7 +1024,12 @@ class PythonVisionEngine:
             for p in pts
         ]
 
-    def detect_hands(self, image_b64: str, motion_span_x: float = 0.0) -> Dict[str, Any]:
+    def detect_hands(
+        self,
+        image_b64: str,
+        motion_span_x: float = 0.0,
+        include_expression_cues: bool = False,
+    ) -> Dict[str, Any]:
         started = time.perf_counter()
         bgr = decode_base64_bgr(image_b64)
         landmarks_out: List[Dict[str, float]] = []
@@ -1013,10 +1040,12 @@ class PythonVisionEngine:
                 landmarks_out = pts
 
         classified = classify_hand_landmarks_py(landmarks_out, motion_span_x=motion_span_x)
-        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
-        return {
+        result: Dict[str, Any] = {
             **classified,
             "landmarks": landmarks_out,
-            "processingMs": elapsed_ms,
             "engine": "python-opencv-mediapipe",
         }
+        if include_expression_cues:
+            result["expressionCue"] = analyze_observable_face_cues(bgr)
+        result["processingMs"] = round((time.perf_counter() - started) * 1000.0, 2)
+        return result

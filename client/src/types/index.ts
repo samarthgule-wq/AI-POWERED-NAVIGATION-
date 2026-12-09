@@ -82,6 +82,8 @@ export interface AssistantPreferences {
   naviEnabled: boolean;
   wakeWordEnabled: boolean;
   wakePhrase: string;
+  wakeSensitivity?: 'low' | 'normal' | 'high';
+  voiceResponseEnabled?: boolean;
   voiceLanguage: string;
   speechSpeed: number;
   voiceName: string;
@@ -532,6 +534,13 @@ export interface PythonHandResponse {
   confidence: number;
   uncertain: boolean;
   details: string;
+  expressionCue?: {
+    faceDetected: boolean;
+    cue: string;
+    confidence: number;
+    uncertain: boolean;
+    disclaimer: string;
+  };
   processingMs: number;
   engine: string;
 }

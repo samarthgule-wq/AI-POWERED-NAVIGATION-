@@ -442,6 +442,8 @@ export function SettingsPage() {
     naviEnabled: true,
     wakeWordEnabled: true,
     wakePhrase: 'Hey NAVI',
+    wakeSensitivity: 'normal',
+    voiceResponseEnabled: true,
     voiceLanguage: 'en-US',
     speechSpeed: speechRate,
     voiceName: '',
@@ -906,6 +908,13 @@ export function SettingsPage() {
                 description="Listens locally in browser foreground while microphone permission is granted."
               />
               <ToggleSwitch
+                id="set-navi-voice-reply"
+                checked={assistantPrefs.voiceResponseEnabled !== false}
+                onChange={(v) => updateAssistantPref('voiceResponseEnabled', v)}
+                label="NAVI Spoken Voice Responses"
+                description="Speaks acknowledgements and assistant answers aloud while ducking non-critical audio."
+              />
+              <ToggleSwitch
                 id="set-camera-assist"
                 checked={assistantPrefs.cameraAssistanceEnabled}
                 onChange={(v) => updateAssistantPref('cameraAssistanceEnabled', v)}
@@ -944,6 +953,23 @@ export function SettingsPage() {
                   readOnly
                   aria-readonly="true"
                 />
+              </div>
+              <div>
+                <FieldLabel htmlFor="set-wake-sensitivity">Wake Sensitivity</FieldLabel>
+                <Select
+                  id="set-wake-sensitivity"
+                  value={assistantPrefs.wakeSensitivity ?? 'normal'}
+                  onChange={(e) =>
+                    updateAssistantPref(
+                      'wakeSensitivity',
+                      e.target.value as 'low' | 'normal' | 'high'
+                    )
+                  }
+                >
+                  <option value="low">Strict (&ldquo;Hey NAVI&rdquo; exact)</option>
+                  <option value="normal">Balanced (Recommended)</option>
+                  <option value="high">Sensitive (Noisy environments)</option>
+                </Select>
               </div>
               <div>
                 <FieldLabel htmlFor="set-navi-voice-lang">Voice Language</FieldLabel>

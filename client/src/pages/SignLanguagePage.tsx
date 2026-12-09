@@ -12,7 +12,11 @@ import {
   Loader2,
   Maximize2,
   MessageSquare,
+  Pause,
+  Play,
+  RotateCcw,
   ShieldCheck,
+  Smile,
   Volume2,
   X,
 } from 'lucide-react';
@@ -192,6 +196,19 @@ export function SignLanguagePage() {
 
   const [filter, setFilter] = useState<'ALL' | 'ESSENTIAL' | 'NAVIGATION' | 'EMERGENCY'>('ALL');
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraPaused, setCameraPaused] = useState(false);
+  const [commDirection, setCommDirection] = useState<'MY_GESTURE' | 'OTHER_PERSON'>('MY_GESTURE');
+  const [expressionCuesEnabled, setExpressionCuesEnabled] = useState(false);
+  const [expressionCue, setExpressionCue] = useState<{
+    faceDetected: boolean;
+    cue: string;
+    confidence: number;
+    uncertain: boolean;
+    disclaimer: string;
+  } | null>(null);
+  const [recentMessages, setRecentMessages] = useState<
+    Array<{ id: string; gesture: string; phrase: string; confidence: number; direction: string; at: string }>
+  >([]);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [camError, setCamError] = useState<string | null>(null);
   const [cvEngine, setCvEngine] = useState<'BROWSER' | 'PYTHON'>('BROWSER');
@@ -313,7 +330,47 @@ export function SignLanguagePage() {
     wristHistoryRef.current = [];
     historyRef.current = [];
     clearHandCanvas();
+    setCameraPaused(false);
+    setExpressionCue(null);
     setCameraActive(false);
+  }
+
+  function handleClearAndRestart() {
+    wristHistoryRef.current = [];
+    historyRef.current = [];
+    clearHandCanvas();
+    setDraftPhrase('');
+    setIsEditingPhrase(false);
+    setExpressionCue(null);
+    setPersonResult(null);
+    setPersonError(null);
+    setClassification({
+      handDetected: false,
+      gesture: 'None',
+      phrase: '',
+      confidence: 0,
+      uncertain: false,
+      details: 'Cleared previous gesture. Ready to scan next hand pose.',
+    });
+  }
+
+  function handleConfirmMessage(text = draftPhrase) {
+    const clean = text.trim();
+    if (!clean) return;
+    setRecentMessages((prev) =>
+      [
+        {
+          id: `rec-${Date.now()}`,
+          gesture: classification.handDetected ? classification.gesture : 'Typed / Confirmed',
+          phrase: clean,
+          confidence: classification.confidence,
+          direction: commDirection === 'MY_GESTURE' ? 'My Gesture' : 'Other Person',
+          at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+        ...prev,
+      ].slice(0, 8)
+    );
+    setIsEditingPhrase(false);
   }
 
   async function waitForVideoFrame(video: HTMLVideoElement): Promise<void> {
@@ -382,7 +439,7 @@ export function SignLanguagePage() {
 
   // Run monotonic inference loop via Python CV Engine (~3 FPS) OR Browser MediaPipe (~15 FPS)
   useEffect(() => {
-    if (!cameraActive) return;
+    if (!cameraActive || cameraPaused) return;
     let cancelled = false;
     let pyInFlight = false;
 
@@ -405,9 +462,18 @@ export function SignLanguagePage() {
           if (frame) {
             const waveSpan = measureWaveAmplitude(wristHistoryRef.current);
             void api.vision
-              .pythonHands({ imageBase64: frame, motionSpanX: waveSpan })
+              .pythonHands({
+                imageBase64: frame,
+                motionSpanX: waveSpan,
+                includeExpressionCues: expressionCuesEnabled,
+              })
               .then((pyHand) => {
                 if (cancelled) return;
+                if (pyHand.expressionCue) {
+                  setExpressionCue(pyHand.expressionCue);
+                } else if (!expressionCuesEnabled) {
+                  setExpressionCue(null);
+                }
                 if (!pyHand.handDetected || pyHand.landmarks.length < 21) {
                   wristHistoryRef.current = [];
                   clearHandCanvas();
@@ -516,7 +582,7 @@ export function SignLanguagePage() {
         rafRef.current = null;
       }
     };
-  }, [cameraActive, cvEngine, isEditingPhrase, user]);
+  }, [cameraActive, cameraPaused, cvEngine, expressionCuesEnabled, isEditingPhrase, user]);
 
   function handleSpeakResult(textToSpeak = draftPhrase) {
     const clean = textToSpeak.trim();
@@ -607,11 +673,33 @@ export function SignLanguagePage() {
                 </Badge>
               </div>
               <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-                Recognizes 7 documented communication gestures locally with confirmation before speaking. Not full ASL/ISL translation.
+                Two-way communication helper: translate your supported gestures into text &amp; speech, or observe another person&rsquo;s gestures.
               </p>
             </div>
 
             <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant={commDirection === 'MY_GESTURE' ? 'secondary' : 'outline'}
+                onClick={() => {
+                  setCommDirection('MY_GESTURE');
+                  setFacingMode('user');
+                  if (cameraActive) void startCamera('user');
+                }}
+              >
+                My Gesture &rarr; Speech
+              </Button>
+              <Button
+                size="sm"
+                variant={commDirection === 'OTHER_PERSON' ? 'secondary' : 'outline'}
+                onClick={() => {
+                  setCommDirection('OTHER_PERSON');
+                  setFacingMode('environment');
+                  if (cameraActive) void startCamera('environment');
+                }}
+              >
+                Other Person&rsquo;s Gesture
+              </Button>
               <Button
                 size="sm"
                 variant={cvEngine === 'PYTHON' ? 'primary' : 'outline'}
@@ -633,9 +721,34 @@ export function SignLanguagePage() {
                 </Button>
               ) : (
                 <>
+                  <Button
+                    size="md"
+                    variant={cameraPaused ? 'primary' : 'outline'}
+                    onClick={() => setCameraPaused((p) => !p)}
+                  >
+                    {cameraPaused ? (
+                      <>
+                        <Play className="h-4 w-4" aria-hidden="true" />
+                        Resume
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="h-4 w-4" aria-hidden="true" />
+                        Pause
+                      </>
+                    )}
+                  </Button>
                   <Button size="lg" variant="danger" onClick={stopCamera}>
                     <CameraOff className="h-5 w-5" aria-hidden="true" />
                     Stop Camera
+                  </Button>
+                  <Button
+                    size="md"
+                    variant="outline"
+                    onClick={handleClearAndRestart}
+                  >
+                    <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                    Clear &amp; Restart
                   </Button>
                   <Button
                     size="md"
@@ -659,7 +772,7 @@ export function SignLanguagePage() {
           >
             <Info className="h-4 w-4 text-[#3867FF] shrink-0 mt-0.5" aria-hidden="true" />
             <div>
-              <strong>Honest Scope Notice:</strong> On-device MediaPipe detects 21 hand landmarks to classify <strong>7 validated gestures</strong> (Yes, No, Help, Stop, Thank you, Hello, I need assistance). Uncertain detections require confirmation before speaking. Generic camera frames are never stored.
+              <strong>Honest Scope Notice:</strong> MediaPipe detects 21 hand landmarks for <strong>9 validated gestures</strong> (Yes, No, Help, Stop, Thank you, Hello, I need assistance, Pointing Left, Pointing Right). This is not complete ASL/ISL translation. Optional facial-expression cues describe uncertain observable posture only and never store images or identify people.
             </div>
           </div>
 
@@ -727,12 +840,12 @@ export function SignLanguagePage() {
 
                 <p className="text-xs text-[var(--text-secondary)]">{classification.details}</p>
 
-                {classification.uncertain && classification.handDetected && (
+                {(classification.uncertain || (classification.handDetected && classification.confidence < 0.65)) && (
                   <div
                     role="status"
                     className="rounded-xl border border-amber-500/40 bg-amber-500/12 p-2.5 text-xs font-semibold text-amber-800 dark:text-amber-200"
                   >
-                    Confidence is uncertain — review or edit the phrase below before speaking.
+                    Gesture not recognized clearly. Please try again or type your message.
                   </div>
                 )}
 
@@ -757,10 +870,23 @@ export function SignLanguagePage() {
                     size="md"
                     variant="primary"
                     disabled={!draftPhrase.trim()}
-                    onClick={() => handleSpeakResult(draftPhrase)}
+                    onClick={() => {
+                      handleConfirmMessage(draftPhrase);
+                      handleSpeakResult(draftPhrase);
+                    }}
                   >
                     <Volume2 className="h-4 w-4" aria-hidden="true" />
-                    Speak Result
+                    Confirm &amp; Speak
+                  </Button>
+                  <Button
+                    type="button"
+                    size="md"
+                    variant="outline"
+                    disabled={!draftPhrase.trim()}
+                    onClick={() => handleConfirmMessage(draftPhrase)}
+                  >
+                    <Check className="h-4 w-4" aria-hidden="true" />
+                    Confirm Text
                   </Button>
                   <Button
                     type="button"
@@ -785,15 +911,61 @@ export function SignLanguagePage() {
                     type="button"
                     size="md"
                     variant="ghost"
-                    onClick={() => {
-                      setDraftPhrase('');
-                      setIsEditingPhrase(false);
-                    }}
+                    onClick={handleClearAndRestart}
                   >
                     <X className="h-4 w-4" aria-hidden="true" />
-                    Cancel
+                    Clear
                   </Button>
                 </div>
+              </div>
+
+              {/* Optional Python Facial-Expression Cue Helper (Uncertain Observable Cues Only) */}
+              <div className="elevated-card rounded-2xl p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold flex items-center gap-1.5">
+                      <Smile className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
+                      Optional Facial-Expression Visual Cues (Python OpenCV)
+                    </h3>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Describes uncertain visual cues (e.g., smiling-like or frowning-like curve) with zero identity recognition or image storage.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={expressionCuesEnabled ? 'secondary' : 'outline'}
+                    disabled={cvEngine !== 'PYTHON' || !user}
+                    onClick={() => {
+                      setExpressionCuesEnabled((v) => !v);
+                      setExpressionCue(null);
+                    }}
+                  >
+                    {expressionCuesEnabled ? 'Visual Cues: ON' : 'Enable Visual Cues'}
+                  </Button>
+                </div>
+                {cvEngine !== 'PYTHON' || !user ? (
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    Requires Python CV mode while signed in.
+                  </p>
+                ) : expressionCue ? (
+                  <div
+                    role="status"
+                    className="rounded-xl border border-[#12BFA5]/35 bg-[#12BFA5]/10 p-2.5 text-xs space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[var(--text-primary)]">
+                        {expressionCue.cue}
+                      </span>
+                      <Badge tone="orange">
+                        Uncertain Cue ({Math.round(expressionCue.confidence * 100)}%)
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      {expressionCue.disclaimer}
+                    </p>
+                  </div>
+                ) : null}
               </div>
 
               {/* Understand Other Person's Visible Actions (Gemini Vision Consented) */}
@@ -863,12 +1035,57 @@ export function SignLanguagePage() {
             </div>
           </div>
 
-          {/* Supported 7-Gesture Vocabulary + One-Tap Quick Communication Phrases */}
+          {recentMessages.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold">Recent Recognized Messages</h3>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setRecentMessages([])}
+                >
+                  Clear Log
+                </Button>
+              </div>
+              <ul className="grid sm:grid-cols-2 gap-2">
+                {recentMessages.map((entry) => (
+                  <li
+                    key={entry.id}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold truncate text-[var(--text-primary)]">{entry.phrase}</p>
+                      <p className="text-[11px] text-[var(--text-secondary)]">
+                        {entry.direction} &bull; {entry.gesture} &bull; {entry.at}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setDraftPhrase(entry.phrase);
+                        handleSpeakResult(entry.phrase);
+                      }}
+                    >
+                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* Supported Gesture Vocabulary + One-Tap Quick Communication Phrases */}
           <div className="grid lg:grid-cols-2 gap-4 pt-2 border-t border-[var(--border-subtle)]">
             <div className="space-y-2">
               <h3 className="text-sm font-bold flex items-center gap-1.5">
                 <Check className="h-4 w-4 text-[#12BFA5]" aria-hidden="true" />
-                Supported Initial Gesture Vocabulary (7 Gestures)
+                <span>Supported Initial Gesture Vocabulary (7 Gestures)</span>
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  + Pointing Left / Right
+                </span>
               </h3>
               <ul className="grid sm:grid-cols-2 gap-2 text-xs">
                 {GESTURE_VOCABULARY.map((item) => (

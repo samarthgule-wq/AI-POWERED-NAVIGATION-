@@ -8,10 +8,26 @@ import {
   type ReactNode,
 } from 'react';
 import { getPageInfo, type ClientPageSection } from '../lib/pageRegistry';
+import {
+  audioPriorityManager,
+  type AudioPrioritySnapshot,
+} from '../lib/audioPriorityManager';
 import { isSpeechRecognitionSupported, startWakeWordListener } from '../lib/speech';
 import { useAccessibility, useAccessibilityConfig } from './AccessibilityContext';
 import { useAuth } from './AuthContext';
 import type { AccessibilityMode, AssistantPreferences, NaviStructuredAction } from '../types';
+
+export interface AssistantChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  targetUrl?: string | null;
+  targetLabel?: string | null;
+  requiresSignIn?: boolean;
+  actionSummary?: string | null;
+  suggestions?: string[];
+  timestamp: string;
+}
 
 export type AssistantStatus =
   | 'IDLE'
@@ -81,6 +97,14 @@ interface AssistantContextValue {
   wakeWordSupported: boolean;
   wakeWordError: string | null;
   micPermissionDenied: boolean;
+  isOpen: boolean;
+  setIsOpen: (open: boolean) => void;
+  minimized: boolean;
+  setMinimized: (min: boolean | ((prev: boolean) => boolean)) => void;
+  messages: AssistantChatTurn[];
+  setMessages: (next: AssistantChatTurn[] | ((prev: AssistantChatTurn[]) => AssistantChatTurn[])) => void;
+  clearMessages: () => void;
+  audioSnapshot: AudioPrioritySnapshot;
   enableWakeWord: () => void;
   disableWakeWord: () => void;
   setWakeWordPreferencePersistently: (enabled: boolean) => Promise<void>;
@@ -123,6 +147,20 @@ const FALLBACK_ASSISTANT_CONTEXT: AssistantContextValue = {
   wakeWordSupported: false,
   wakeWordError: null,
   micPermissionDenied: false,
+  isOpen: false,
+  setIsOpen: NOOP,
+  minimized: false,
+  setMinimized: NOOP,
+  messages: [],
+  setMessages: NOOP,
+  clearMessages: NOOP,
+  audioSnapshot: {
+    activeChannel: null,
+    naviHoldActive: false,
+    duckingActive: false,
+    cameraVolumeMultiplier: 1.0,
+    lastNaviSpeechEndedAt: 0,
+  },
   enableWakeWord: NOOP,
   disableWakeWord: NOOP,
   setWakeWordPreferencePersistently: NOOP_ASYNC,
@@ -180,8 +218,22 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const [wakeWordPaused, setWakeWordPaused] = useState(false);
   const [wakeWordError, setWakeWordError] = useState<string | null>(null);
   const [micPermissionDenied, setMicPermissionDenied] = useState(false);
+  const [isOpen, setIsOpen] = useState(false);
+  const [minimized, setMinimized] = useState(false);
+  const [messages, setMessages] = useState<AssistantChatTurn[]>([]);
+  const [audioSnapshot, setAudioSnapshot] = useState<AudioPrioritySnapshot>(() =>
+    audioPriorityManager.getSnapshot()
+  );
   const wakeWordSupported = isSpeechRecognitionSupported();
   const autoInitUserIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return audioPriorityManager.subscribe(setAudioSnapshot);
+  }, []);
+
+  const clearMessages = useCallback(() => {
+    setMessages([]);
+  }, []);
 
   const stopWakeRef = useRef<(() => void) | null>(null);
   const wakeHandlerRef = useRef<((command: string) => void) | null>(null);
@@ -469,9 +521,11 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       preferences.assistantPreferences?.voiceLanguage ||
       (preferences.preferredLanguage === 'en' ? 'en-US' : preferences.preferredLanguage) ||
       'en-US';
+    const wakeSensitivity = preferences.assistantPreferences?.wakeSensitivity ?? 'normal';
 
     const stopFn = startWakeWordListener({
       lang: voiceLang,
+      sensitivity: wakeSensitivity,
       onWakePhrase: (commandText) => {
         wakeHandlerRef.current?.(commandText);
       },
@@ -500,6 +554,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   }, [
     preferences.assistantPreferences?.naviEnabled,
     preferences.assistantPreferences?.voiceLanguage,
+    preferences.assistantPreferences?.wakeSensitivity,
     preferences.preferredLanguage,
     wakeWordEnabled,
     wakeWordPaused,
@@ -554,6 +609,14 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         wakeWordSupported,
         wakeWordError,
         micPermissionDenied,
+        isOpen,
+        setIsOpen,
+        minimized,
+        setMinimized,
+        messages,
+        setMessages,
+        clearMessages,
+        audioSnapshot,
         enableWakeWord,
         disableWakeWord,
         setWakeWordPreferencePersistently,

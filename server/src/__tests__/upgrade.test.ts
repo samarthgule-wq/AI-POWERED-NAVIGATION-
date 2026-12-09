@@ -879,4 +879,55 @@ test('Registration handles valid, multiple, empty profiles, whitespace trimming,
     body: { email: 'multi.profile@example.com', password: 'StrongPassword9!' },
   });
   assert.equal(loginMulti.status, 200);
+
+  // 7. Assistant sensitivity + voiceResponseEnabled settings persist & pythonHands forwards includeExpressionCues
+  const multiToken = loginMulti.json<{ token: string }>().token;
+  const prefSaveRes = await requestApp(app, 'PATCH', '/api/auth/preferences', {
+    headers: { authorization: `Bearer ${multiToken}` },
+    body: {
+      assistantPreferences: {
+        naviEnabled: true,
+        wakeWordEnabled: true,
+        wakeSensitivity: 'high',
+        voiceResponseEnabled: false,
+      },
+    },
+  });
+  assert.equal(prefSaveRes.status, 200);
+  const savedUser = prefSaveRes.json<{ user: import('../types/domain.js').PublicUser }>().user;
+  assert.equal(savedUser.preferences.assistantPreferences?.wakeSensitivity, 'high');
+  assert.equal(savedUser.preferences.assistantPreferences?.voiceResponseEnabled, false);
+
+  const { analyzePythonHands } = await import('../services/pythonVisionClient.js');
+  let capturedHandBody: Record<string, unknown> | null = null;
+  const handRes = await analyzePythonHands(
+    { imageBase64: 'B'.repeat(64), motionSpanX: 0.02, includeExpressionCues: true },
+    async (_url, init) => {
+      capturedHandBody = JSON.parse(String(init?.body ?? '{}'));
+      return new Response(
+        JSON.stringify({
+          handDetected: true,
+          landmarks: [],
+          gesture: 'Pointing Left',
+          phrase: 'Look or go left.',
+          confidence: 0.84,
+          uncertain: false,
+          details: 'Python CV: Index finger pointing left detected.',
+          expressionCue: {
+            faceDetected: true,
+            cue: 'Possible smiling-like visual cue',
+            confidence: 0.68,
+            uncertain: true,
+            disclaimer: 'Uncertain observable visual cue only.',
+          },
+          processingMs: 14.2,
+          engine: 'python-opencv-mediapipe',
+        }),
+        { status: 200 }
+      );
+    }
+  );
+  assert.equal(capturedHandBody?.['include_expression_cues'], true);
+  assert.equal(handRes.gesture, 'Pointing Left');
+  assert.equal(handRes.expressionCue?.uncertain, true);
 });

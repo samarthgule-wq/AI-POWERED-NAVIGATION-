@@ -33,6 +33,7 @@ import {
   evaluateDeviceTiltGuidance,
 } from '../lib/visionAdapter';
 import { extractWakeWordCommand } from '../lib/speech';
+import { audioPriorityManager } from '../lib/audioPriorityManager';
 
 function makeUser(
   overrides?: Omit<Partial<PublicUser>, 'preferences'> & {
@@ -963,6 +964,9 @@ describe('NAVIGUIDE AI Upgrade — Geocoding, Gemini Voice Assistant & Profile A
     );
 
     await screen.findByRole('heading', { name: /Camera Communication Assistant/i });
+    expect(screen.getByRole('button', { name: /My Gesture/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Other Person/i })).toBeTruthy();
+    expect(screen.getByText(/Optional Facial-Expression Visual Cues/i)).toBeTruthy();
     expect(screen.getByText(/Supported Initial Gesture Vocabulary \(7 Gestures\)/i)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /I need help\./i }));
     const editable = screen.getByLabelText(/Recognized Communication \/ Edit Before Speaking/i) as HTMLInputElement;
@@ -1237,5 +1241,126 @@ describe('NAVIGUIDE AI Upgrade — Geocoding, Gemini Voice Assistant & Profile A
       'Central Hospital'
     );
     expect((screen.getByLabelText(/^Starting Location$/i) as HTMLInputElement).value).toBe('');
+  });
+
+  it('ducks non-critical guidance volume during NAVI speech, keeps critical alerts unblocked, and restores levels cleanly', () => {
+    audioPriorityManager.reset();
+    expect(audioPriorityManager.isDuckingActive()).toBe(false);
+    expect(audioPriorityManager.computeEffectiveVolume('INFO_CAMERA', 80)).toBe(80);
+    expect(audioPriorityManager.computeEffectiveVolume('CRITICAL_OBSTACLE', 80)).toBe(80);
+
+    // Begin NAVI listening/speaking interaction -> lowers INFO_CAMERA & NAVIGATION_GUIDANCE volume cleanly
+    audioPriorityManager.beginNaviInteraction(8000);
+    expect(audioPriorityManager.isDuckingActive()).toBe(true);
+    expect(audioPriorityManager.computeEffectiveVolume('INFO_CAMERA', 80)).toBeLessThan(80);
+    expect(audioPriorityManager.computeEffectiveVolume('NAVIGATION_GUIDANCE', 80)).toBeLessThan(80);
+
+    // Critical immediate obstacle warnings & SOS MUST keep 100% configured volume
+    expect(audioPriorityManager.computeEffectiveVolume('CRITICAL_OBSTACLE', 80)).toBe(80);
+    expect(audioPriorityManager.computeEffectiveVolume('SOS_EMERGENCY', 80)).toBe(80);
+    expect(audioPriorityManager.shouldDefer('CRITICAL_OBSTACLE')).toBe(false);
+    expect(audioPriorityManager.shouldDefer('INFO_CAMERA')).toBe(true);
+
+    // Restore levels automatically when NAVI interaction completes
+    audioPriorityManager.endNaviInteraction();
+    expect(audioPriorityManager.isDuckingActive()).toBe(false);
+    expect(audioPriorityManager.computeEffectiveVolume('INFO_CAMERA', 80)).toBe(80);
+    expect(audioPriorityManager.computeEffectiveVolume('NAVIGATION_GUIDANCE', 80)).toBe(80);
+  });
+
+  it('automatically initializes Blind camera during live navigation with Pause/Resume/Stop controls and supports pointing gestures', async () => {
+    const getUserMediaMock = vi.fn().mockResolvedValue({
+      getTracks: () => [{ stop: vi.fn() }],
+    });
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: getUserMediaMock },
+    });
+
+    const blindUser = makeUser({
+      preferences: {
+        modes: ['BLIND'],
+        voiceInstructions: true,
+      },
+    });
+    localStorage.setItem('naviguide_auth_token', 'tok-blind-navcam');
+    localStorage.setItem(
+      'naviguide_active_route',
+      JSON.stringify({
+        route: {
+          id: 'r-blind-1',
+          profile: 'SAFEST',
+          accessibilityScore: 92,
+          distanceMeters: 420,
+          durationSeconds: 320,
+          coordinates: [
+            [12.9141, 74.856],
+            [12.9171, 74.859],
+          ],
+          steps: [
+            {
+              instruction: 'Walk straight along Main Street',
+              distanceMeters: 420,
+              durationSeconds: 320,
+              latitude: 12.9141,
+              longitude: 74.856,
+            },
+          ],
+          hazardsCount: 0,
+        },
+        origin: { lat: 12.9141, lng: 74.856, label: 'Start' },
+        destination: { lat: 12.9171, lng: 74.859, label: 'City Hospital' },
+        mode: 'BLIND',
+      })
+    );
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (inputUrl) => {
+      const url = String(inputUrl);
+      if (url.includes('/auth/me')) {
+        return new Response(JSON.stringify({ user: blindUser }), { status: 200 });
+      }
+      if (url.includes('/vision/python-status')) {
+        return new Response(
+          JSON.stringify({ configured: false, available: false, engine: 'python-opencv-mediapipe', message: 'Offline' }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderWithProviders(
+      '/navigate',
+      <Routes>
+        <Route path="/navigate" element={<LiveNavigationPage />} />
+        <Route path="/routes" element={<div>Route Planner</div>} />
+      </Routes>
+    );
+
+    await screen.findByText(/Live Blind Assistance Camera/i);
+    await waitFor(() => {
+      expect(getUserMediaMock).toHaveBeenCalled();
+    });
+    await screen.findByText(/Camera Active \(BROWSER\)/i);
+
+    fireEvent.click(screen.getByRole('button', { name: /Pause Camera/i }));
+    await screen.findByText(/^Camera Paused$/i);
+    fireEvent.click(screen.getByRole('button', { name: /Resume Camera/i }));
+    await screen.findByText(/^Camera Active \(BROWSER\)$/i);
+    fireEvent.click(screen.getByRole('button', { name: /Stop Camera/i }));
+    await screen.findByText(/^Camera Stopped$/i);
+
+    // Also verify Pointing Left & sensitivity matching
+    const leftHand = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.65 }));
+    leftHand[0] = { x: 0.5, y: 0.72 };
+    leftHand[5] = { x: 0.46, y: 0.56 };
+    leftHand[6] = { x: 0.38, y: 0.56 };
+    leftHand[7] = { x: 0.3, y: 0.56 };
+    leftHand[8] = { x: 0.22, y: 0.56 };
+    leftHand[9] = { x: 0.5, y: 0.56 };
+    expect(classifyHandLandmarks(leftHand).gesture).toBe('Pointing Left');
+    expect(extractWakeWordCommand('Hey NAVI open settings', 'low')).toEqual({
+      woke: true,
+      command: 'open settings',
+    });
   });
 });

@@ -44,6 +44,7 @@ class ObstacleFrameRequest(BaseModel):
 class HandFrameRequest(BaseModel):
     image_base64: str = Field(min_length=32, max_length=2_400_000)
     motion_span_x: float = Field(default=0.0, ge=0.0, le=2.0)
+    include_expression_cues: bool = False
 
 
 class ResetSessionRequest(BaseModel):
@@ -115,6 +116,7 @@ def detect_hands(payload: HandFrameRequest):
         return engine.detect_hands(
             payload.image_base64,
             motion_span_x=payload.motion_span_x,
+            include_expression_cues=payload.include_expression_cues,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

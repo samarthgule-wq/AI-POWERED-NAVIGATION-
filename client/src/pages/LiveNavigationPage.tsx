@@ -27,6 +27,7 @@ import type {
 } from '../types';
 import { AppShell } from '../components/layout/AppShell';
 import { InteractiveMap } from '../components/map/InteractiveMap';
+import { NavigationBlindCameraPanel } from '../components/vision/NavigationBlindCameraPanel';
 import { VoiceAssistantWidget } from '../components/voice/VoiceAssistantWidget';
 import {
   Badge,
@@ -429,14 +430,21 @@ export function LiveNavigationPage() {
           </div>
         )}
 
-        {/* BLIND AUDIO-FIRST: Voice command control at top */}
+        {/* BLIND AUDIO-FIRST: Voice command control & Automatic Blind Camera */}
         {config.isBlind && (
-          <VoiceAssistantWidget
-            onRepeatDirections={handleRepeat}
-            onPauseNavigation={() => setPaused(true)}
-            onResumeNavigation={() => setPaused(false)}
-            onStopNavigation={handleStopNavigation}
-          />
+          <>
+            <VoiceAssistantWidget
+              onRepeatDirections={handleRepeat}
+              onPauseNavigation={() => setPaused(true)}
+              onResumeNavigation={() => setPaused(false)}
+              onStopNavigation={handleStopNavigation}
+            />
+            <NavigationBlindCameraPanel
+              activeTripKey={session.route.id}
+              isNavigationActive={!completed}
+              isNavigationPaused={paused}
+            />
+          </>
         )}
 
         {/* Primary Instruction Card — Shared Engine, Profile-Adapted Presentation */}

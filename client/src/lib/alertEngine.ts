@@ -5,6 +5,7 @@ import {
   type AccessibilityProfileConfig,
 } from './accessibilityConfig';
 import { speakText } from './speech';
+import type { AudioChannelPriority } from './audioPriorityManager';
 
 export type NotificationPriority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
 export type NotificationCategory =
@@ -267,12 +268,21 @@ export function dispatchPersonalizedAlert(
     triggerDeviceVibration(alert.vibrationPattern);
   }
   if (alert.channels.includes('SPEECH')) {
+    const audioPriority: AudioChannelPriority =
+      alert.category === 'EMERGENCY'
+        ? 'SOS_EMERGENCY'
+        : alert.category === 'OBSTACLE' && (alert.priority === 'CRITICAL' || alert.severity === 'HIGH')
+          ? 'CRITICAL_OBSTACLE'
+          : alert.category === 'OBSTACLE'
+            ? 'INFO_CAMERA'
+            : 'NAVIGATION_GUIDANCE';
     speakText(alert.message, {
       volume: preferences.alertVolume,
       lang: preferences.preferredLanguage,
       rate: preferences.communicationPreferences?.speechRate ?? 0.98,
       voiceName: preferences.communicationPreferences?.voiceName,
       interrupt: alert.severity === 'HIGH' || alert.priority === 'CRITICAL',
+      priority: audioPriority,
     });
   }
 }

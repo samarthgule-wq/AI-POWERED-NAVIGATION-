@@ -11,7 +11,9 @@ export type SupportedGestureName =
   | 'Stop'
   | 'Thank you'
   | 'Hello'
-  | 'I need assistance';
+  | 'I need assistance'
+  | 'Pointing Left'
+  | 'Pointing Right';
 
 export interface GestureVocabularyItem {
   gesture: SupportedGestureName;
@@ -54,6 +56,16 @@ export const GESTURE_VOCABULARY: GestureVocabularyItem[] = [
     gesture: 'I need assistance',
     phrase: 'I need assistance.',
     handShapeHint: 'Thumb, Index, and Pinky extended (Middle & Ring fingers curled)',
+  },
+  {
+    gesture: 'Pointing Left',
+    phrase: 'Look or go left.',
+    handShapeHint: 'Index finger extended pointing left horizontally',
+  },
+  {
+    gesture: 'Pointing Right',
+    phrase: 'Look or go right.',
+    handShapeHint: 'Index finger extended pointing right horizontally',
   },
 ];
 
@@ -253,8 +265,31 @@ export function classifyHandLandmarks(
     };
   }
 
-  // 6. Single raised index finger -> Help
+  // 6. Single index finger -> Pointing Left / Pointing Right or Help (upright)
   if (indexOpen && !middleOpen && !ringOpen && !pinkyOpen && !thumbOut) {
+    const idxTip = landmarks[8];
+    const dxIdx = idxTip.x - indexMcp.x;
+    const dyIdx = idxTip.y - indexMcp.y;
+    if (Math.abs(dxIdx) > palmScale * 0.52 && Math.abs(dxIdx) > Math.abs(dyIdx) * 1.15) {
+      if (dxIdx < 0) {
+        return {
+          handDetected: true,
+          gesture: 'Pointing Left',
+          phrase: 'Look or go left.',
+          confidence: 0.84,
+          uncertain: false,
+          details: 'Index finger pointing left detected.',
+        };
+      }
+      return {
+        handDetected: true,
+        gesture: 'Pointing Right',
+        phrase: 'Look or go right.',
+        confidence: 0.84,
+        uncertain: false,
+        details: 'Index finger pointing right detected.',
+      };
+    }
     return {
       handDetected: true,
       gesture: 'Help',
@@ -271,7 +306,7 @@ export function classifyHandLandmarks(
     phrase: '',
     confidence: 0.44,
     uncertain: true,
-    details: 'Hand landmarks detected, but pose is ambiguous or between supported gestures.',
+    details: 'Gesture not recognized clearly. Please try again or type your message.',
   };
 }
 
