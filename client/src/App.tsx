@@ -4,6 +4,7 @@ import { AccessibilityProvider } from './contexts/AccessibilityContext';
 import { AssistantProvider } from './contexts/AssistantContext';
 import { AuthProvider } from './contexts/AuthContext';
 import { NetworkProvider } from './contexts/NetworkContext';
+import { AiAssistantWidget } from './components/assistant/AiAssistantWidget';
 import { LandingPage } from './pages/LandingPage';
 import { AuthPage } from './pages/AuthPage';
 import { OnboardingPage } from './pages/OnboardingPage';
@@ -55,6 +56,7 @@ export function App() {
                   <Route path="/admin" element={<AdminDashboardPage />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
+                <AiAssistantWidget isGlobalHost />
               </BrowserRouter>
             </AssistantProvider>
           </NetworkProvider>

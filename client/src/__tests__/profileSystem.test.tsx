@@ -362,9 +362,15 @@ describe('NAVIGUIDE AI Profile-Based Accessibility System (DOM Integration)', ()
     // Switch to Create Account
     fireEvent.click(screen.getByRole('tab', { name: /Create Account/i }));
     await screen.findByText(/Select Your Accessibility Profile/i);
-    // Verify all supported options exist cleanly on Create Account
-    expect(screen.getByRole('button', { name: /Wheelchair Accessible/i })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Standard Navigation/i })).toBeTruthy();
+    // Verify ONLY the three required profiles exist on Create Account
+    expect(screen.getByRole('button', { name: /Blind \/ Low Vision/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Deaf \/ Hard of Hearing/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Non-Speaking/i })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Wheelchair Accessible/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /General Mobility Assistance/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Other Accessibility Requirements/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Standard Navigation/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Visually Impaired/i })).toBeNull();
 
     fireEvent.change(screen.getByLabelText(/Full Name/i), {
       target: { value: 'Jordan Taylor' },

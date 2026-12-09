@@ -6,11 +6,6 @@ export const VALID_REGISTRATION_MODES: readonly AccessibilityMode[] = [
   'BLIND',
   'DEAF',
   'NON_SPEAKING',
-  'WHEELCHAIR',
-  'MOBILITY_ASSISTANCE',
-  'OTHER',
-  'STANDARD',
-  'VISUALLY_IMPAIRED',
 ];
 
 export interface AuthValidationResult {

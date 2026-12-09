@@ -43,6 +43,7 @@ import {
   stopSpeaking,
 } from '../../lib/speech';
 import type { GeminiHealthStatus, NaviStructuredAction } from '../../types';
+import { NaviGuideLogo } from '../brand/NaviGuideLogo';
 import { Badge, Button } from '../ui/Primitives';
 
 type ChatTurn = import('../../contexts/AssistantContext').AssistantChatTurn;
@@ -132,7 +133,7 @@ function AssistantOrb({
   );
 }
 
-export function AiAssistantWidget() {
+export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boolean }) {
   const { user, logout, updatePreferences } = useAuth();
   const { preferences, announce } = useAccessibility();
   const config = useAccessibilityConfig();
@@ -150,8 +151,11 @@ export function AiAssistantWidget() {
     wakeWordEnabled,
     wakeWordPaused,
     wakeWordSupported,
+    wakeListeningActive,
     wakeWordError,
     micPermissionDenied,
+    globalHostMounted,
+    registerGlobalHost,
     isOpen,
     setIsOpen,
     minimized,
@@ -164,12 +168,19 @@ export function AiAssistantWidget() {
     disableWakeWord,
     setWakeWordPreferencePersistently,
     togglePauseWakeWord,
+    suspendWakeForTurn,
+    resumeWakeAfterTurn,
     registerWakeHandler,
     pendingConfirmation,
     setPendingConfirmation,
     confirmPendingAction,
     cancelPendingAction,
   } = useAssistant();
+
+  useEffect(() => {
+    if (!isGlobalHost) return;
+    return registerGlobalHost();
+  }, [isGlobalHost, registerGlobalHost]);
 
   const navigate = useNavigate();
   const location = useLocation();
@@ -287,7 +298,7 @@ export function AiAssistantWidget() {
         onEnd: () => {
           setSpeaking(false);
           audioPriorityManager.endNaviInteraction();
-          if (wakeWordEnabled && !wakeWordPaused && !micPermissionDenied) {
+          if (wakeWordEnabled && !wakeWordPaused && !micPermissionDenied && !onFinished) {
             setActionState('LISTENING', 'Listening for "Hey NAVI"...');
           }
           onFinished?.();
@@ -316,6 +327,7 @@ export function AiAssistantWidget() {
     stopSpeaking();
     setSpeaking(false);
     audioPriorityManager.endNaviInteraction();
+    resumeWakeAfterTurn();
   }
 
   const executeSafeNavigate = useCallback(
@@ -532,12 +544,13 @@ export function AiAssistantWidget() {
   );
 
   const submitPrompt = useCallback(
-    async (rawText: string) => {
+    async (rawText: string, options?: { spokenInput?: boolean }) => {
       const clean = rawText.trim();
       if (!clean || thinking) return;
 
-      // Cancel overlapping prior NAVI speech cleanly when user sends another follow-up question
-      handleStopSpeaking();
+      // Cancel overlapping prior NAVI speech without prematurely releasing wake lock mid-turn
+      stopSpeaking();
+      setSpeaking(false);
       setErrorMsg(null);
       setErrorRetryable(false);
       setLastFailedPrompt(null);
@@ -555,6 +568,10 @@ export function AiAssistantWidget() {
       setMessages(nextHistory);
 
       const lowerClean = clean.toLowerCase();
+      const spokenInput = Boolean(options?.spokenInput);
+      const voiceAllowedForTurn =
+        !config.isDeaf && preferences.assistantPreferences?.voiceResponseEnabled !== false;
+
       if (
         lowerClean === 'go back' ||
         lowerClean === 'navigate back' ||
@@ -573,7 +590,7 @@ export function AiAssistantWidget() {
         ]);
         setActionState('COMPLETED', 'Navigated back');
         navigate(-1);
-        speakAssistantReply(reply);
+        speakAssistantReply(reply, spokenInput && voiceAllowedForTurn, resumeWakeAfterTurn);
         return;
       }
       if (
@@ -593,11 +610,12 @@ export function AiAssistantWidget() {
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           },
         ]);
-        speakAssistantReply(reply);
+        speakAssistantReply(reply, spokenInput && voiceAllowedForTurn);
         return;
       }
 
       setThinking(true);
+      let deferredSpeechResume = false;
       try {
         const geoPerm = await getGeolocationPermissionState();
         const apiRes = await api.assistant.chat({
@@ -651,8 +669,16 @@ export function AiAssistantWidget() {
         if (config.isDeaf && config.vibrationAlerts === 'enabled') {
           triggerDeviceVibration([40, 30, 40]);
         }
-        if (apiRes.shouldSpeak && apiRes.action?.type !== 'explainCurrentPage') {
-          speakAssistantReply(apiRes.reply);
+        if (
+          (apiRes.shouldSpeak || (spokenInput && voiceAllowedForTurn)) &&
+          apiRes.action?.type !== 'explainCurrentPage'
+        ) {
+          deferredSpeechResume = true;
+          speakAssistantReply(
+            apiRes.reply,
+            spokenInput && voiceAllowedForTurn,
+            resumeWakeAfterTurn
+          );
         }
       } catch (err) {
         const msg =
@@ -698,11 +724,15 @@ export function AiAssistantWidget() {
             },
           ]);
         }
-        if (config.isBlind) {
-          speakAssistantReply(msg);
+        if (config.isBlind || (spokenInput && voiceAllowedForTurn)) {
+          deferredSpeechResume = true;
+          speakAssistantReply(msg, spokenInput && voiceAllowedForTurn, resumeWakeAfterTurn);
         }
       } finally {
         setThinking(false);
+        if (!deferredSpeechResume) {
+          resumeWakeAfterTurn();
+        }
       }
     },
     [
@@ -715,7 +745,10 @@ export function AiAssistantWidget() {
       location.pathname,
       messages,
       navigate,
+      preferences.assistantPreferences?.voiceResponseEnabled,
+      preferences.modes,
       refreshGeminiHealth,
+      resumeWakeAfterTurn,
       setActionState,
       setMessages,
       speakAssistantReply,
@@ -728,36 +761,52 @@ export function AiAssistantWidget() {
   );
 
   const startSingleVoiceCapture = useCallback(() => {
+    suspendWakeForTurn();
     stopMicRef.current?.();
     setErrorMsg(null);
     setListening(true);
     setActionState('LISTENING', 'Listening for your complete instruction...');
 
+    let receivedResult = false;
     const cancel = startVoiceListener({
       lang:
         preferences.assistantPreferences?.voiceLanguage ||
         (preferences.preferredLanguage === 'en' ? 'en-US' : preferences.preferredLanguage),
       onResult: (spoken) => {
+        receivedResult = true;
         setListening(false);
-        void submitPrompt(spoken);
+        void submitPrompt(spoken, { spokenInput: true });
       },
       onError: (msg) => {
         setListening(false);
         setErrorMsg(msg);
         setActionState('FAILED', 'Microphone error — use text input below');
         audioPriorityManager.endNaviInteraction();
+        resumeWakeAfterTurn();
       },
       onEnd: () => {
         setListening(false);
+        if (!receivedResult) {
+          audioPriorityManager.endNaviInteraction();
+          resumeWakeAfterTurn();
+        }
       },
     });
 
     if (!cancel) {
       setListening(false);
+      resumeWakeAfterTurn();
     } else {
       stopMicRef.current = cancel;
     }
-  }, [preferences.assistantPreferences?.voiceLanguage, preferences.preferredLanguage, setActionState, submitPrompt]);
+  }, [
+    preferences.assistantPreferences?.voiceLanguage,
+    preferences.preferredLanguage,
+    resumeWakeAfterTurn,
+    setActionState,
+    submitPrompt,
+    suspendWakeForTurn,
+  ]);
 
   function handleMicToggle() {
     if (listening) {
@@ -766,36 +815,57 @@ export function AiAssistantWidget() {
       setListening(false);
       setActionState('IDLE', 'Voice capture stopped');
       audioPriorityManager.endNaviInteraction();
+      resumeWakeAfterTurn();
       return;
     }
 
-    handleStopSpeaking();
+    stopSpeaking();
+    setSpeaking(false);
     audioPriorityManager.beginNaviInteraction(10_000);
     startSingleVoiceCapture();
   }
 
-  // Register wake-word handler so "Hey NAVI ..." executes seamlessly even when widget starts minimized
+  // Register wake-word handler so "Hey NAVI ..." releases continuous listener before replying and capturing command
   useEffect(() => {
     registerWakeHandler((commandText) => {
+      suspendWakeForTurn();
       setIsOpen(true);
       setMinimized(false);
-      audioPriorityManager.beginNaviInteraction(10_000);
+      audioPriorityManager.beginNaviInteraction(12_000);
       if (config.isDeaf && config.vibrationAlerts === 'enabled') {
         triggerDeviceVibration([50, 40, 50]);
       }
       if (commandText && commandText.trim().length > 0) {
         setActionState('UNDERSTANDING', `Heard "Hey NAVI": ${commandText}`);
-        void submitPrompt(commandText);
+        void submitPrompt(commandText, { spokenInput: true });
       } else {
-        setActionState('LISTENING', 'Yes, I’m listening — speak your command...');
+        const greeting = "Hello! I'm NAVI. How can I help you?";
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a-wake-${Date.now()}`,
+            role: 'assistant',
+            content: greeting,
+            actionSummary: 'Wake phrase detected',
+            timestamp: new Date().toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+          },
+        ]);
+        setActionState('LISTENING', 'Hello! Speak your instruction...');
         if (!config.isDeaf && preferences.assistantPreferences?.voiceResponseEnabled !== false) {
-          speakAssistantReply("Yes, I'm listening.", true, () => {
+          speakAssistantReply(greeting, true, () => {
             if (speechRecSupported) {
               startSingleVoiceCapture();
+            } else {
+              resumeWakeAfterTurn();
             }
           });
         } else if (speechRecSupported) {
           startSingleVoiceCapture();
+        } else {
+          resumeWakeAfterTurn();
         }
       }
     });
@@ -805,13 +875,16 @@ export function AiAssistantWidget() {
     config.vibrationAlerts,
     preferences.assistantPreferences?.voiceResponseEnabled,
     registerWakeHandler,
+    resumeWakeAfterTurn,
     setActionState,
     setIsOpen,
+    setMessages,
     setMinimized,
     speakAssistantReply,
     speechRecSupported,
     startSingleVoiceCapture,
     submitPrompt,
+    suspendWakeForTurn,
   ]);
 
   function handleClearConversation() {
@@ -823,10 +896,17 @@ export function AiAssistantWidget() {
     stopWalkthrough();
   }
 
+  const isWakeActivelyListening =
+    wakeWordEnabled &&
+    !wakeWordPaused &&
+    wakeListeningActive &&
+    !micPermissionDenied &&
+    speechRecSupported;
+
   const orbState =
     micPermissionDenied || !speechRecSupported || errorMsg
       ? 'error'
-      : listening || (wakeWordEnabled && !wakeWordPaused)
+      : listening || isWakeActivelyListening
         ? 'listening'
         : thinking
           ? 'thinking'
@@ -834,22 +914,29 @@ export function AiAssistantWidget() {
             ? 'speaking'
             : 'idle';
 
+  const geminiConnected = Boolean(
+    geminiHealth &&
+      geminiHealth.status === 'READY' &&
+      geminiHealth.configured !== false &&
+      geminiHealth.reachable !== false
+  );
+
   const statusText = micPermissionDenied
-    ? 'Microphone Unavailable — Use Tap-to-Talk or Type'
+    ? 'Unavailable • Enable Microphone Permission'
     : !speechRecSupported && !config.isNonSpeaking
-      ? 'Voice Unavailable in Browser — Type Below'
+      ? 'Unavailable • Type Commands Below'
       : listening
-        ? 'Listening for voice...'
+        ? 'Listening • Speak your instruction...'
         : thinking
-          ? 'NAVI is processing & acting...'
+          ? 'Processing • NAVI is thinking...'
           : speaking
-            ? 'NAVI is speaking...'
+            ? 'Speaking • Audio response active'
             : actionStatus !== 'IDLE'
               ? `${ACTION_STATUS_LABEL[actionStatus]} • ${statusDetail}`
-              : wakeWordEnabled && !wakeWordPaused
-                ? 'Listening for "Hey NAVI"...'
+              : isWakeActivelyListening
+                ? 'Listening • Say "Hey NAVI"...'
                 : wakeWordPaused
-                  ? 'NAVI Muted'
+                  ? 'Muted'
                   : config.isDeaf
                     ? 'Visual Captions & Vibration Ready'
                     : config.isNonSpeaking
@@ -857,6 +944,10 @@ export function AiAssistantWidget() {
                       : config.isBlind
                         ? 'Voice & Audio Guide Ready'
                         : 'NAVI Ready';
+
+  if (!isGlobalHost && globalHostMounted) {
+    return null;
+  }
 
   return (
     <div className="fixed bottom-20 right-4 sm:right-6 lg:bottom-6 z-40">
@@ -873,19 +964,23 @@ export function AiAssistantWidget() {
           aria-expanded={false}
           className="group flex items-center gap-3 rounded-xl bg-[#0F172A] text-white p-2.5 pr-4 shadow-lg border border-slate-700 hover:border-[#1D4ED8] transition-colors cursor-pointer focus-visible:outline-3 focus-visible:outline-sky-400"
         >
-          <AssistantOrb state={wakeWordEnabled && !wakeWordPaused ? 'listening' : 'idle'} size="sm" />
+          <NaviGuideLogo size="xs" animated={thinking || listening} />
           <div className="text-left">
             <span className="block text-xs font-bold tracking-tight">
               NAVI &bull; Assistant
             </span>
             <span className="block text-[11px] text-slate-300">
-              {wakeWordEnabled && !wakeWordPaused
-                ? 'Listening: "Hey NAVI"'
-                : config.isBlind
-                  ? 'Voice & Audio Guide'
-                  : config.isNonSpeaking
-                    ? 'Quick Commands'
-                    : 'Open Guide'}
+              {micPermissionDenied || !speechRecSupported
+                ? 'Unavailable (Tap to Type)'
+                : wakeWordPaused
+                  ? 'Muted'
+                  : isWakeActivelyListening
+                    ? 'Listening: "Hey NAVI"'
+                    : config.isBlind
+                      ? 'Voice & Audio Guide'
+                      : config.isNonSpeaking
+                        ? 'Quick Commands'
+                        : 'Open Guide'}
             </span>
           </div>
         </button>
@@ -902,11 +997,12 @@ export function AiAssistantWidget() {
           {/* Top Slate Header */}
           <header className="bg-[#0F172A] border-b border-slate-800 text-white px-4 py-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-3 min-w-0">
+              <NaviGuideLogo size="xs" animated={false} />
               <AssistantOrb state={orbState} size="sm" />
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <h2 className="text-sm font-extrabold tracking-tight truncate">
-                    NAVI &bull; NAVIGUIDE AI Assistant
+                    NAVI &bull; NAVIGUIDE AI
                   </h2>
                 </div>
                 <p
@@ -994,7 +1090,7 @@ export function AiAssistantWidget() {
                     {geminiHealth?.status && (
                       <Badge
                         tone={
-                          geminiHealth.status === 'READY'
+                          geminiConnected
                             ? 'teal'
                             : geminiHealth.status === 'MISSING_API_KEY' ||
                                 geminiHealth.status === 'INVALID_API_KEY'
@@ -1002,7 +1098,7 @@ export function AiAssistantWidget() {
                               : 'red'
                         }
                       >
-                        {geminiHealth.status === 'READY'
+                        {geminiConnected
                           ? `Gemini Ready (${geminiHealth.model})`
                           : geminiHealth.status.replace(/_/g, ' ')}
                       </Badge>
@@ -1038,12 +1134,12 @@ export function AiAssistantWidget() {
                         aria-pressed={wakeWordEnabled}
                         className={clsx(
                           'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
-                          wakeWordEnabled && !wakeWordPaused
+                          isWakeActivelyListening
                             ? 'bg-emerald-50 border-emerald-500 text-emerald-900 dark:bg-emerald-950/60 dark:border-emerald-500 dark:text-emerald-200'
                             : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)]'
                         )}
                       >
-                        {wakeWordEnabled ? (
+                        {wakeWordEnabled && !micPermissionDenied ? (
                           <Mic className="h-3 w-3" aria-hidden="true" />
                         ) : (
                           <MicOff className="h-3 w-3" aria-hidden="true" />
@@ -1054,7 +1150,9 @@ export function AiAssistantWidget() {
                           : wakeWordEnabled
                             ? wakeWordPaused
                               ? 'Muted'
-                              : 'Listening'
+                              : isWakeActivelyListening
+                                ? 'Listening'
+                                : 'Standby'
                             : 'OFF'}
                       </button>
                       {wakeWordEnabled && (
@@ -1324,8 +1422,16 @@ export function AiAssistantWidget() {
                 ))}
 
                 {thinking && (
-                  <div className="elevated-card rounded-2xl px-3.5 py-2.5 text-xs text-[var(--text-secondary)] inline-flex items-center gap-2">
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#3867FF] animate-ping" aria-hidden="true" />
+                  <div
+                    role="status"
+                    aria-label="NAVI is thinking"
+                    className="elevated-card rounded-2xl px-3.5 py-2.5 text-xs text-[var(--text-secondary)] inline-flex items-center gap-2"
+                  >
+                    <span className="inline-flex items-center gap-1" aria-hidden="true">
+                      <span className="h-2 w-2 rounded-full bg-[#3867FF] animate-bounce [animation-delay:0ms]" />
+                      <span className="h-2 w-2 rounded-full bg-[#3867FF] animate-bounce [animation-delay:150ms]" />
+                      <span className="h-2 w-2 rounded-full bg-[#3867FF] animate-bounce [animation-delay:300ms]" />
+                    </span>
                     NAVI is understanding &amp; preparing action...
                   </div>
                 )}

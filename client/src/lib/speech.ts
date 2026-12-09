@@ -206,6 +206,24 @@ interface SpeechRecognitionInstance {
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
+  abort?: () => void;
+}
+
+export type MicrophonePermissionStatus = 'granted' | 'denied' | 'prompt' | 'unsupported';
+
+export async function getMicrophonePermissionState(): Promise<MicrophonePermissionStatus> {
+  if (typeof navigator === 'undefined' || !navigator.permissions?.query) {
+    return 'unsupported';
+  }
+  try {
+    const result = await navigator.permissions.query({ name: 'microphone' as PermissionName });
+    if (result.state === 'granted' || result.state === 'denied' || result.state === 'prompt') {
+      return result.state;
+    }
+    return 'unsupported';
+  } catch {
+    return 'unsupported';
+  }
 }
 
 export function startVoiceListener(callbacks: {
@@ -226,22 +244,51 @@ export function startVoiceListener(callbacks: {
   recognition.interimResults = false;
   recognition.maxAlternatives = 1;
 
+  let finished = false;
+  let gotResult = false;
+  const timeoutId = window.setTimeout(() => {
+    if (!finished) {
+      try {
+        recognition.stop();
+      } catch {
+        // ignore
+      }
+    }
+  }, 12000);
+
+  const finalize = () => {
+    if (finished) return;
+    finished = true;
+    window.clearTimeout(timeoutId);
+    callbacks.onEnd();
+  };
+
   recognition.onresult = (event) => {
     const transcript = event.results?.[0]?.[0]?.transcript ?? '';
-    if (transcript) callbacks.onResult(transcript);
+    if (transcript.trim()) {
+      gotResult = true;
+      callbacks.onResult(transcript.trim());
+    }
   };
   recognition.onerror = (event) => {
-    callbacks.onError(
-      event.error === 'not-allowed'
-        ? 'Microphone permission was denied.'
-        : `Voice recognition error: ${event.error}`
-    );
+    if (event.error === 'aborted' && gotResult) return;
+    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+      callbacks.onError('Microphone permission was denied.');
+    } else if (event.error === 'no-speech') {
+      callbacks.onError('No speech detected. Tap the microphone or say "Hey NAVI" again.');
+    } else if (event.error === 'audio-capture') {
+      callbacks.onError('Microphone is busy or unavailable.');
+    } else if (event.error !== 'aborted') {
+      callbacks.onError(`Voice recognition error: ${event.error}`);
+    }
   };
-  recognition.onend = () => callbacks.onEnd();
+  recognition.onend = () => finalize();
 
   try {
     recognition.start();
     return () => {
+      finished = true;
+      window.clearTimeout(timeoutId);
       try {
         recognition.stop();
       } catch {
@@ -249,6 +296,7 @@ export function startVoiceListener(callbacks: {
       }
     };
   } catch {
+    window.clearTimeout(timeoutId);
     callbacks.onError('Could not start microphone listening.');
     return null;
   }
@@ -376,6 +424,7 @@ export function startWakeWordListener(callbacks: {
   onStatusChange: (active: boolean) => void;
 }): (() => void) | null {
   if (!isSpeechRecognitionSupported()) {
+    callbacks.onStatusChange(false);
     callbacks.onError(
       'Background wake-word listening is not supported in this browser. Use Push-to-Talk or text commands instead.'
     );
@@ -387,54 +436,104 @@ export function startWakeWordListener(callbacks: {
   const recognition = new SpeechRec();
   recognition.lang = callbacks.lang ?? 'en-US';
   recognition.continuous = true;
-  recognition.interimResults = callbacks.sensitivity === 'high';
+  // Enable interimResults for normal and high sensitivity so "Hey NAVI" fires promptly on mobile & desktop Chrome
+  recognition.interimResults = callbacks.sensitivity !== 'low';
   recognition.maxAlternatives = 1;
 
   let active = true;
   let lastWakeTs = 0;
+  let restartTimer: number | null = null;
+  let consecutiveFailures = 0;
 
   recognition.onresult = (event) => {
-    if (audioPriorityManager.isAssistantSpeechEchoWindow(800)) {
+    consecutiveFailures = 0;
+    if (audioPriorityManager.isAssistantSpeechEchoWindow(900)) {
       return;
     }
     const startIdx = event.resultIndex ?? 0;
     for (let i = startIdx; i < event.results.length; i++) {
       const res = event.results[i];
-      if (!res?.isFinal && callbacks.sensitivity !== 'high') continue;
+      if (!res?.isFinal && callbacks.sensitivity === 'low') continue;
       const text = res[0]?.transcript ?? '';
       const parsed = extractWakeWordCommand(text, callbacks.sensitivity ?? 'normal');
       if (parsed.woke) {
         const now = Date.now();
-        if (now - lastWakeTs < 1400) continue;
+        if (now - lastWakeTs < 1600) continue;
         lastWakeTs = now;
         callbacks.onWakePhrase(parsed.command);
+        return;
       }
     }
   };
 
   recognition.onerror = (event) => {
+    if (!active) return;
     if (event.error === 'aborted' || event.error === 'no-speech') return;
     const denied = event.error === 'not-allowed' || event.error === 'service-not-allowed';
-    callbacks.onError(
-      denied
-        ? 'Microphone permission denied. Enable microphone access in browser settings or use text commands.'
-        : `Voice wake-word listener error: ${event.error}`,
-      denied
-    );
-    active = false;
-    callbacks.onStatusChange(false);
+    if (denied || event.error === 'audio-capture') {
+      active = false;
+      if (restartTimer !== null) {
+        window.clearTimeout(restartTimer);
+        restartTimer = null;
+      }
+      callbacks.onStatusChange(false);
+      callbacks.onError(
+        denied
+          ? 'Microphone permission denied. Enable microphone access in browser settings or use text commands.'
+          : 'Microphone audio capture is unavailable right now.',
+        denied
+      );
+      return;
+    }
+
+    consecutiveFailures += 1;
+    if (consecutiveFailures >= 4) {
+      active = false;
+      if (restartTimer !== null) {
+        window.clearTimeout(restartTimer);
+        restartTimer = null;
+      }
+      callbacks.onStatusChange(false);
+      callbacks.onError(`Voice wake-word listener error: ${event.error}`, false);
+    }
   };
 
   recognition.onend = () => {
-    if (active) {
+    if (!active) {
+      callbacks.onStatusChange(false);
+      return;
+    }
+    // Defer restart slightly so Chromium releases the previous SpeechRecognition session cleanly
+    if (restartTimer !== null) {
+      window.clearTimeout(restartTimer);
+    }
+    restartTimer = window.setTimeout(() => {
+      restartTimer = null;
+      if (!active) return;
       try {
         recognition.start();
-        return;
+        callbacks.onStatusChange(true);
       } catch {
-        active = false;
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= 3) {
+          active = false;
+          callbacks.onStatusChange(false);
+          callbacks.onError('Could not resume wake-word listening. Tap the microphone to talk.');
+        } else {
+          restartTimer = window.setTimeout(() => {
+            restartTimer = null;
+            if (!active) return;
+            try {
+              recognition.start();
+              callbacks.onStatusChange(true);
+            } catch {
+              active = false;
+              callbacks.onStatusChange(false);
+            }
+          }, 500);
+        }
       }
-    }
-    callbacks.onStatusChange(false);
+    }, 260);
   };
 
   try {
@@ -442,6 +541,10 @@ export function startWakeWordListener(callbacks: {
     callbacks.onStatusChange(true);
     return () => {
       active = false;
+      if (restartTimer !== null) {
+        window.clearTimeout(restartTimer);
+        restartTimer = null;
+      }
       try {
         recognition.stop();
       } catch {
@@ -450,8 +553,8 @@ export function startWakeWordListener(callbacks: {
       callbacks.onStatusChange(false);
     };
   } catch {
-    callbacks.onError('Could not start wake-word microphone listener.');
     callbacks.onStatusChange(false);
+    callbacks.onError('Could not start wake-word microphone listener.');
     return null;
   }
 }

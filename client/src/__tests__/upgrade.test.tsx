@@ -18,6 +18,7 @@ import {
 import { AssistantProvider } from '../contexts/AssistantContext';
 import { AuthProvider } from '../contexts/AuthContext';
 import { NetworkProvider } from '../contexts/NetworkContext';
+import { AiAssistantWidget } from '../components/assistant/AiAssistantWidget';
 import { AppShell } from '../components/layout/AppShell';
 import { RoutePlannerPage } from '../pages/RoutePlannerPage';
 import { AuthPage } from '../pages/AuthPage';
@@ -104,6 +105,7 @@ let cancelMock: ReturnType<typeof vi.fn>;
 let vibrateMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  audioPriorityManager.reset();
   const mem = createMemoryStorage();
   Object.defineProperty(window, 'localStorage', { configurable: true, value: mem });
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: mem });
@@ -1362,5 +1364,142 @@ describe('NAVIGUIDE AI Upgrade — Geocoding, Gemini Voice Assistant & Profile A
       woke: true,
       command: 'open settings',
     });
+  });
+
+  it('suspends wake listener on "Hey NAVI", replies aloud & in chat, captures follow-up voice instruction, and calls Gemini cleanly', async () => {
+    const instances: Array<{
+      continuous: boolean;
+      interimResults: boolean;
+      onresult: ((e: unknown) => void) | null;
+      onerror: ((e: { error: string }) => void) | null;
+      onend: (() => void) | null;
+      start: ReturnType<typeof vi.fn>;
+      stop: ReturnType<typeof vi.fn>;
+    }> = [];
+
+    class FakeSpeechRecognition {
+      lang = 'en-US';
+      continuous = false;
+      interimResults = false;
+      maxAlternatives = 1;
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: ((e: { error: string }) => void) | null = null;
+      onend: (() => void) | null = null;
+      start = vi.fn();
+      stop = vi.fn(() => {
+        this.onend?.();
+      });
+      constructor() {
+        instances.push(this);
+      }
+    }
+
+    Object.defineProperty(window, 'SpeechRecognition', {
+      configurable: true,
+      writable: true,
+      value: FakeSpeechRecognition,
+    });
+
+    const spokenTexts: string[] = [];
+    speakMock.mockImplementation((utt: { text?: string; onstart?: () => void; onend?: () => void }) => {
+      if (utt?.text) spokenTexts.push(utt.text);
+      utt?.onstart?.();
+      window.setTimeout(() => utt?.onend?.(), 10);
+    });
+
+    const chatPayloads: unknown[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (inputUrl, init) => {
+      const url = String(inputUrl);
+      if (url.includes('/assistant/status') || url.includes('/assistant/health')) {
+        return new Response(
+          JSON.stringify({
+            configured: true,
+            envKeyPresent: true,
+            reachable: true,
+            status: 'READY',
+            model: 'gemini-3.5-flash-lite',
+            message: 'Gemini connected and ready.',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/assistant/chat') && init?.method === 'POST') {
+        chatPayloads.push(JSON.parse(String(init.body ?? '{}')));
+        return new Response(
+          JSON.stringify({
+            reply: 'Opening your routes page now.',
+            intent: 'NAVIGATE',
+            targetUrl: '/routes',
+            action: {
+              type: 'navigateToPage',
+              route: '/routes',
+              targetUrl: '/routes',
+            },
+            shouldSpeak: true,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderWithProviders(
+      '/',
+      <>
+        <Routes>
+          <Route path="/" element={<div>Home Page</div>} />
+          <Route path="/routes" element={<div data-testid="routes-arrived">Routes Page</div>} />
+        </Routes>
+        <AiAssistantWidget isGlobalHost />
+      </>
+    );
+
+    await waitFor(() => {
+      expect(instances.length).toBeGreaterThanOrEqual(1);
+    });
+
+    const wakeRec = instances[0];
+    expect(wakeRec.continuous).toBe(true);
+    expect(wakeRec.interimResults).toBe(true);
+
+    // 1. User says "Hey NAVI"
+    wakeRec.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: 'Hey NAVI' } }],
+    });
+
+    // Wake listener must stop first (release mic lock) and show & speak greeting
+    expect(wakeRec.stop).toHaveBeenCalled();
+    await screen.findByText(/Hello! I'm NAVI\. How can I help you\?/i);
+    expect(spokenTexts.some((t) => t.includes("I'm NAVI"))).toBe(true);
+
+    // 2. Follow-up voice capture starts automatically after greeting TTS completes
+    await waitFor(() => {
+      expect(instances.some((r) => !r.continuous && r.start.mock.calls.length > 0)).toBe(true);
+    });
+    const commandRec = instances.find((r) => !r.continuous)!;
+    commandRec.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: 'Open routes page' } }],
+    });
+
+    // 3. Gemini backend call runs & executes route navigation + speaks response
+    await screen.findByTestId('routes-arrived');
+    expect(chatPayloads.length).toBe(1);
+    await waitFor(() => {
+      expect(spokenTexts.some((t) => t.includes('Opening your routes page now'))).toBe(true);
+    });
+
+    // 4. After reply TTS ends, wake listener cleanly resumes and mic permission denial honestly sets Unavailable (never Listening)
+    await waitFor(() => {
+      const continuousRecs = instances.filter((r) => r.continuous);
+      expect(continuousRecs.length).toBeGreaterThanOrEqual(2);
+    });
+    const activeWakeRec = instances.filter((r) => r.continuous).slice(-1)[0];
+    activeWakeRec.onerror?.({ error: 'not-allowed' });
+    await screen.findByText(/Hey NAVI:\s*Unavailable/i);
+    expect(screen.queryByText(/Listening for "Hey NAVI"/i)).toBeNull();
+
+    Reflect.deleteProperty(window as unknown as Record<string, unknown>, 'SpeechRecognition');
   });
 });

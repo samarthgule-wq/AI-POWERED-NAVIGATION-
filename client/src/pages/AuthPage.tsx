@@ -22,44 +22,24 @@ import { NaviGuideLogo } from '../components/brand/NaviGuideLogo';
 import { Button, Card, FieldLabel, Input } from '../components/ui/Primitives';
 
 const REGISTRATION_PROFILES: Array<{
-  id: AccessibilityMode;
+  id: 'BLIND' | 'DEAF' | 'NON_SPEAKING';
   label: string;
   description: string;
 }> = [
   {
     id: 'BLIND',
     label: 'Blind / Low Vision',
-    description: 'Audio-first guidance, voice search & spoken obstacle alerts.',
+    description: 'Audio-first guidance, voice assistance, spoken navigation & camera obstacle alerts.',
   },
   {
     id: 'DEAF',
     label: 'Deaf / Hard of Hearing',
-    description: 'Visual turn cues, vibration alerts, captions & sign-language tools.',
+    description: 'Visual navigation guidance, vibration alerts, captions & text-based communication.',
   },
   {
     id: 'NON_SPEAKING',
     label: 'Non-Speaking',
-    description: 'Communication board, text-to-speech & saved helper cards.',
-  },
-  {
-    id: 'WHEELCHAIR',
-    label: 'Wheelchair Accessible',
-    description: 'Prioritize step-free entrances, ramps, elevators & flush curb cuts.',
-  },
-  {
-    id: 'MOBILITY_ASSISTANCE',
-    label: 'General Mobility Assistance',
-    description: 'Avoid steep slopes and damaged pathways while routing.',
-  },
-  {
-    id: 'OTHER',
-    label: 'Other Accessibility Requirements',
-    description: 'Custom accessibility setup alongside shared mobility features.',
-  },
-  {
-    id: 'STANDARD',
-    label: 'Standard Navigation',
-    description: 'Balanced accessible navigation without disability-specific tools.',
+    description: 'Text-to-speech, communication board, saved communication phrases & gesture support.',
   },
 ];
 
@@ -103,16 +83,12 @@ export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }
       ? rawFrom
       : '/dashboard';
 
-  function toggleRegistrationMode(selectedId: AccessibilityMode) {
-    setRegModes((prev) => {
-      if (selectedId === 'STANDARD') {
-        return prev.includes('STANDARD') ? [] : ['STANDARD'];
-      }
-      const withoutStandard = prev.filter((m) => m !== 'STANDARD');
-      return withoutStandard.includes(selectedId)
-        ? withoutStandard.filter((m) => m !== selectedId)
-        : [...withoutStandard, selectedId];
-    });
+  function toggleRegistrationMode(selectedId: 'BLIND' | 'DEAF' | 'NON_SPEAKING') {
+    setRegModes((prev) =>
+      prev.includes(selectedId)
+        ? prev.filter((m) => m !== selectedId)
+        : [...prev, selectedId]
+    );
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -380,7 +356,7 @@ export function AuthPage({ defaultMode }: { defaultMode?: 'login' | 'register' }
                       Select Your Accessibility Profile
                     </span>
                     <p className="text-xs text-[var(--text-secondary)]">
-                      Choose one or more profiles that fit how you navigate, or leave unselected for Standard Navigation. You can change this anytime in Settings.
+                      Select one or more profiles below, or continue without selecting to use default navigation. You can change preferences anytime in Settings.
                     </p>
                   </div>
                   <div
