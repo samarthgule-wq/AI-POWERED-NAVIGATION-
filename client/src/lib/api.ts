@@ -92,15 +92,42 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   let res: Response;
+  const externalSignal = init?.signal;
+  const timeoutCtrl = new AbortController();
+  const timeoutId =
+    typeof window !== 'undefined'
+      ? window.setTimeout(() => timeoutCtrl.abort(), 35_000)
+      : null;
+  const onExternalAbort = () => timeoutCtrl.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      timeoutCtrl.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...init,
+      signal: timeoutCtrl.signal,
       headers,
     });
-  } catch {
+  } catch (err) {
+    if (timeoutCtrl.signal.aborted && !externalSignal?.aborted) {
+      throw new ApiError(
+        'The server took too long to respond (timeout after 35s). Please tap Retry.',
+        504,
+        { code: 'REQUEST_TIMEOUT', retryable: true }
+      );
+    }
     throw new Error(
       `Unable to connect to the server (${API_BASE}). Please check your internet connection, wait a moment if the backend is waking up, or verify CORS settings.`
     );
+  } finally {
+    if (timeoutId !== null) window.clearTimeout(timeoutId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 
   const text = await res.text();

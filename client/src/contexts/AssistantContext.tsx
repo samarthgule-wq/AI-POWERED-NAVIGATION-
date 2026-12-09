@@ -108,6 +108,8 @@ interface AssistantContextValue {
   wakeWordError: string | null;
   micPermissionDenied: boolean;
   micPermissionStatus: MicrophonePermissionStatus;
+  voiceConversationMode: boolean;
+  setVoiceConversationMode: (enabled: boolean | ((prev: boolean) => boolean)) => void;
   globalHostMounted: boolean;
   registerGlobalHost: () => () => void;
   isOpen: boolean;
@@ -165,6 +167,8 @@ const FALLBACK_ASSISTANT_CONTEXT: AssistantContextValue = {
   wakeWordError: null,
   micPermissionDenied: false,
   micPermissionStatus: 'unsupported',
+  voiceConversationMode: false,
+  setVoiceConversationMode: NOOP,
   globalHostMounted: false,
   registerGlobalHost: () => NOOP,
   isOpen: false,
@@ -245,6 +249,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const [micPermissionStatus, setMicPermissionStatus] = useState<MicrophonePermissionStatus>(() =>
     isSpeechRecognitionSupported() ? 'prompt' : 'unsupported'
   );
+  const [voiceConversationMode, setVoiceConversationMode] = useState(false);
   const [globalHostCount, setGlobalHostCount] = useState(0);
   const [isOpen, setIsOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
@@ -666,9 +671,12 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         setWakeWordError(msg);
         if (permissionDenied) {
           setMicPermissionStatus('denied');
+          setMicPermissionDenied(true);
+          setWakeWordEnabled(false);
+        } else {
+          setMicPermissionDenied(false);
+          // Do not disable wakeWordEnabled permanently on transient network/audio hiccups
         }
-        setMicPermissionDenied(Boolean(permissionDenied));
-        setWakeWordEnabled(false);
         setActionStatus('FAILED');
         setStatusDetail(msg);
       },
@@ -745,6 +753,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         wakeWordError,
         micPermissionDenied,
         micPermissionStatus,
+        voiceConversationMode,
+        setVoiceConversationMode,
         globalHostMounted: globalHostCount > 0,
         registerGlobalHost,
         isOpen,

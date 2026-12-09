@@ -33,7 +33,7 @@ import {
   evaluateCameraGuidanceFromRgba,
   evaluateDeviceTiltGuidance,
 } from '../lib/visionAdapter';
-import { extractWakeWordCommand } from '../lib/speech';
+import { extractWakeWordCommand, resetSpeechStateForTests } from '../lib/speech';
 import { audioPriorityManager } from '../lib/audioPriorityManager';
 
 function makeUser(
@@ -106,6 +106,7 @@ let vibrateMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   audioPriorityManager.reset();
+  resetSpeechStateForTests();
   const mem = createMemoryStorage();
   Object.defineProperty(window, 'localStorage', { configurable: true, value: mem });
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: mem });
@@ -1709,7 +1710,7 @@ describe('NAVIGUIDE AI Upgrade — Geocoding, Gemini Voice Assistant & Profile A
     // 5. Unauthorized admin route cannot be opened by guest
     fireEvent.change(input, { target: { value: 'open admin' } });
     fireEvent.click(screen.getByRole('button', { name: /Send message to AI assistant/i }));
-    await screen.findByText(/Sign in or create an account to use/i);
+    await screen.findByText(/offline command mode because Gemini AI could not be reached/i);
     expect(screen.queryByTestId('admin-screen')).toBeNull();
 
     // 6. Live interim transcript displays "Hearing you" before command execution & respects single mic lock
@@ -1746,6 +1747,168 @@ describe('NAVIGUIDE AI Upgrade — Geocoding, Gemini Voice Assistant & Profile A
     await waitFor(() => {
       expect(instances.filter((r) => r.continuous).length).toBeGreaterThan(countBeforeToggle);
     });
+
+    Reflect.deleteProperty(window as unknown as Record<string, unknown>, 'SpeechRecognition');
+  });
+
+  it('waits for async mic release, preserves Android resultIndex chunks, retries transient startup abort, and sustains multi-turn Voice Chat with Gemini history', async () => {
+    const instances: Array<{
+      continuous: boolean;
+      interimResults: boolean;
+      onresult: ((e: unknown) => void) | null;
+      onerror: ((e: { error: string }) => void) | null;
+      onend: (() => void) | null;
+      start: ReturnType<typeof vi.fn>;
+      stop: ReturnType<typeof vi.fn>;
+    }> = [];
+
+    class AsyncStopSpeechRecognition {
+      lang = 'en-US';
+      continuous = false;
+      interimResults = false;
+      maxAlternatives = 1;
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: ((e: { error: string }) => void) | null = null;
+      onend: (() => void) | null = null;
+      start = vi.fn();
+      // Simulate real Chromium async stop where onend runs 60ms after stop()
+      stop = vi.fn(() => {
+        window.setTimeout(() => {
+          this.onend?.();
+        }, 60);
+      });
+      constructor() {
+        instances.push(this);
+      }
+    }
+
+    Object.defineProperty(window, 'SpeechRecognition', {
+      configurable: true,
+      writable: true,
+      value: AsyncStopSpeechRecognition,
+    });
+
+    const spokenReplies: string[] = [];
+    speakMock.mockImplementation((utt: { text?: string; onstart?: () => void; onend?: () => void }) => {
+      if (utt?.text) spokenReplies.push(utt.text);
+      utt?.onstart?.();
+      window.setTimeout(() => utt?.onend?.(), 15);
+    });
+
+    const receivedTurns: Array<{ message: string; history?: Array<{ role: string; content: string }> }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (inputUrl, init) => {
+      const url = String(inputUrl);
+      if (url.includes('/assistant/status') || url.includes('/assistant/health')) {
+        return new Response(
+          JSON.stringify({
+            configured: true,
+            envKeyPresent: true,
+            reachable: true,
+            status: 'READY',
+            model: 'gemini-3.5-flash-lite',
+            message: 'Gemini connected and ready.',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/assistant/chat') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as {
+          message: string;
+          history?: Array<{ role: string; content: string }>;
+        };
+        receivedTurns.push({ message: body.message, history: body.history });
+        if (/sky blue/i.test(body.message)) {
+          return new Response(
+            JSON.stringify({
+              reply: 'The sky looks blue because Earths atmosphere scatters shorter blue wavelengths of sunlight.',
+              intent: 'ANSWER_QUESTION',
+              action: { type: 'none', route: null, targetUrl: null },
+              targetRoute: null,
+              targetUrl: null,
+              shouldSpeak: true,
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            reply: 'Rainbows form when sunlight refracts and reflects inside water droplets.',
+            intent: 'ANSWER_QUESTION',
+            action: { type: 'none', route: null, targetUrl: null },
+            targetRoute: null,
+            targetUrl: null,
+            shouldSpeak: true,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderWithProviders(
+      '/',
+      <>
+        <Routes>
+          <Route path="/" element={<div>Home View</div>} />
+        </Routes>
+        <AiAssistantWidget isGlobalHost />
+      </>
+    );
+
+    await waitFor(() => expect(instances.some((r) => r.continuous)).toBe(true));
+
+    // Open widget and start continuous Voice Chat
+    fireEvent.click(screen.getByRole('button', { name: /Open NAVIGUIDE AI Assistant/i }));
+    const voiceChatBtn = await screen.findByRole('button', { name: /Start continuous Voice Chat/i });
+    fireEvent.click(voiceChatBtn);
+
+    // Wait for async wake stop release -> first command session starts cleanly
+    await waitFor(() => {
+      const cmdRecs = instances.filter((r) => !r.continuous);
+      expect(cmdRecs.length).toBeGreaterThanOrEqual(1);
+      expect(cmdRecs[0].start).toHaveBeenCalledTimes(1);
+    });
+
+    const cmdRec1 = instances.filter((r) => !r.continuous).slice(-1)[0];
+    expect(instances.filter((r) => !r.continuous).length).toBe(1);
+    expect(typeof cmdRec1.onresult).toBe('function');
+    // Simulate transient Chromium audio-focus 'aborted' error at startup -> auto-retries start() once
+    cmdRec1.onerror?.({ error: 'aborted' });
+    await waitFor(() => {
+      expect(cmdRec1.start).toHaveBeenCalledTimes(2);
+    });
+
+    // Simulate Android resultIndex=1 split chunks -> full sentence preserved ("why is the sky blue")
+    cmdRec1.onresult!({
+      resultIndex: 1,
+      results: [
+        { isFinal: true, 0: { transcript: 'why is the' } },
+        { isFinal: true, 0: { transcript: 'sky blue' } },
+      ],
+    });
+
+    await screen.findAllByText(/Earths atmosphere scatters shorter blue wavelengths/i);
+    expect(receivedTurns[0].message).toBe('why is the sky blue');
+    await waitFor(() => {
+      expect(spokenReplies.some((s) => s.includes('Rayleigh') || s.includes('blue wavelengths'))).toBe(true);
+    });
+
+    // After speaking finishes, Voice Chat automatically starts second command listener cleanly!
+    await waitFor(() => {
+      const cmdRecs = instances.filter((r) => !r.continuous);
+      expect(cmdRecs.length).toBeGreaterThanOrEqual(2);
+      expect(cmdRecs[1].start).toHaveBeenCalledTimes(1);
+    });
+
+    const cmdRec2 = instances.filter((r) => !r.continuous)[1];
+    cmdRec2.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: 'And how do rainbows form' } }],
+    });
+
+    await screen.findAllByText(/sunlight refracts and reflects inside water droplets/i);
+    expect(receivedTurns.length).toBe(2);
+    expect((receivedTurns[1].history ?? []).some((h) => h.content.includes('why is the sky blue'))).toBe(true);
 
     Reflect.deleteProperty(window as unknown as Record<string, unknown>, 'SpeechRecognition');
   });

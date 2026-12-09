@@ -20,6 +20,55 @@ export function getAvailableVoices(): SpeechSynthesisVoice[] {
 }
 
 let clearSpeechWatchdog: (() => void) | null = null;
+let activeMicReleasePromise: Promise<void> | null = null;
+let resolveActiveMicRelease: (() => void) | null = null;
+let micReleaseSafetyTimer: number | null = null;
+
+function beginMicReleaseWait(maxWaitMs = 240): void {
+  if (activeMicReleasePromise) return;
+  activeMicReleasePromise = new Promise<void>((resolve) => {
+    resolveActiveMicRelease = () => {
+      if (micReleaseSafetyTimer !== null) {
+        globalThis.clearTimeout(micReleaseSafetyTimer);
+        micReleaseSafetyTimer = null;
+      }
+      activeMicReleasePromise = null;
+      resolveActiveMicRelease = null;
+      resolve();
+    };
+    micReleaseSafetyTimer = globalThis.setTimeout(() => {
+      resolveActiveMicRelease?.();
+    }, maxWaitMs) as unknown as number;
+  });
+}
+
+function markMicReleased(): void {
+  resolveActiveMicRelease?.();
+}
+
+export function resetSpeechStateForTests(): void {
+  clearSpeechWatchdog?.();
+  clearSpeechWatchdog = null;
+  markMicReleased();
+}
+
+export function primeSpeechSynthesis(): void {
+  if (!isSpeechSynthesisSupported()) return;
+  try {
+    window.speechSynthesis.resume?.();
+  } catch {
+    // ignore
+  }
+}
+
+function stripMarkdownForSpeech(raw: string): string {
+  return raw
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/__(.*?)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^#+\s*/gm, '')
+    .trim();
+}
 
 function dispatchUtterance(
   text: string,
@@ -50,7 +99,8 @@ function dispatchUtterance(
       window.speechSynthesis.cancel();
     }
 
-    const utterance = new SpeechSynthesisUtterance(text);
+    const spokenText = stripMarkdownForSpeech(text) || text.trim();
+    const utterance = new SpeechSynthesisUtterance(spokenText);
     utterance.volume = Math.max(0, Math.min(1, effectiveVolume / 100));
     utterance.lang = options?.lang ?? 'en-US';
     utterance.rate = Math.max(0.5, Math.min(2, options?.rate ?? 0.98));
@@ -278,8 +328,12 @@ export function startVoiceListener(callbacks: {
   recognition.maxAlternatives = 1;
 
   let finished = false;
+  let cancelled = false;
   let deliveredResult = false;
   let hadError = false;
+  let hadAnySpeech = false;
+  let abortRetries = 0;
+  let retryTimer: number | null = null;
   let latestInterim = '';
 
   const timeoutId = window.setTimeout(() => {
@@ -303,6 +357,11 @@ export function startVoiceListener(callbacks: {
     if (finished) return;
     finished = true;
     window.clearTimeout(timeoutId);
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    markMicReleased();
     if (!deliveredResult && !hadError) {
       if (latestInterim.trim()) {
         deliverOnce(latestInterim);
@@ -315,9 +374,10 @@ export function startVoiceListener(callbacks: {
 
   recognition.onresult = (event) => {
     if (deliveredResult) return;
+    hadAnySpeech = true;
     let finalChunk = '';
     let interimChunk = '';
-    for (let i = event.resultIndex ?? 0; i < event.results.length; i++) {
+    for (let i = 0; i < event.results.length; i++) {
       const res = event.results[i];
       const txt = res?.[0]?.transcript ?? '';
       if (!txt) continue;
@@ -342,6 +402,23 @@ export function startVoiceListener(callbacks: {
   };
   recognition.onerror = (event) => {
     if (event.error === 'aborted' && deliveredResult) return;
+    if (event.error === 'aborted' && !hadAnySpeech && !cancelled && abortRetries < 1) {
+      // Transient audio-focus collision right after stopping wake listener -> retry cleanly once
+      abortRetries += 1;
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        if (!finished && !cancelled && !deliveredResult) {
+          try {
+            recognition.start();
+          } catch {
+            hadError = true;
+            callbacks.onError('Could not start microphone listening.');
+            finalize();
+          }
+        }
+      }, 170);
+      return;
+    }
     hadError = true;
     if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
       callbacks.onError('Microphone permission was denied.');
@@ -353,24 +430,62 @@ export function startVoiceListener(callbacks: {
       callbacks.onError(`Voice recognition error: ${event.error}`);
     }
   };
-  recognition.onend = () => finalize();
+  recognition.onend = () => {
+    if (retryTimer !== null) return;
+    finalize();
+  };
 
-  try {
-    recognition.start();
-    return () => {
-      finished = true;
-      window.clearTimeout(timeoutId);
-      try {
-        recognition.stop();
-      } catch {
-        // ignore
+  const beginStart = (): boolean => {
+    if (cancelled || finished) return false;
+    try {
+      recognition.start();
+      return true;
+    } catch {
+      if (abortRetries < 1) {
+        abortRetries += 1;
+        retryTimer = window.setTimeout(() => {
+          retryTimer = null;
+          if (!cancelled && !finished) {
+            try {
+              recognition.start();
+            } catch {
+              hadError = true;
+              callbacks.onError('Could not start microphone listening.');
+              finalize();
+            }
+          }
+        }, 180);
+        return true;
       }
-    };
-  } catch {
-    window.clearTimeout(timeoutId);
-    callbacks.onError('Could not start microphone listening.');
+      window.clearTimeout(timeoutId);
+      callbacks.onError('Could not start microphone listening.');
+      return false;
+    }
+  };
+
+  if (activeMicReleasePromise) {
+    void activeMicReleasePromise.then(() => {
+      beginStart();
+    });
+  } else if (!beginStart()) {
     return null;
   }
+
+  return () => {
+    cancelled = true;
+    finished = true;
+    window.clearTimeout(timeoutId);
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    try {
+      beginMicReleaseWait(220);
+      recognition.stop();
+    } catch {
+      markMicReleased();
+    }
+  };
 }
 
 /**
@@ -515,6 +630,7 @@ export function startWakeWordListener(callbacks: {
   let lastWakeTs = 0;
   let restartTimer: number | null = null;
   let coalesceTimer: number | null = null;
+  let lastCoalesceText = '';
   let consecutiveFailures = 0;
 
   const triggerWake = (inlineCommand: string) => {
@@ -522,6 +638,7 @@ export function startWakeWordListener(callbacks: {
       window.clearTimeout(coalesceTimer);
       coalesceTimer = null;
     }
+    lastCoalesceText = '';
     const now = Date.now();
     if (now - lastWakeTs < 1600) return;
     lastWakeTs = now;
@@ -540,13 +657,16 @@ export function startWakeWordListener(callbacks: {
       const text = res[0]?.transcript ?? '';
       const parsed = extractWakeWordCommand(text, callbacks.sensitivity ?? 'normal');
       if (parsed.woke) {
-        // If bare interim "Hey NAVI" arrives before trailing inline command words, wait briefly to coalesce
-        if (res?.isFinal === false && !parsed.command) {
-          if (coalesceTimer === null) {
+        if (res?.isFinal === false) {
+          // Reset debounce whenever trailing words arrive so inline commands aren't clipped mid-sentence
+          if (text !== lastCoalesceText || coalesceTimer === null) {
+            lastCoalesceText = text;
+            if (coalesceTimer !== null) window.clearTimeout(coalesceTimer);
+            const waitMs = parsed.command ? 950 : 680;
             coalesceTimer = window.setTimeout(() => {
               coalesceTimer = null;
-              if (active) triggerWake('');
-            }, 460);
+              if (active) triggerWake(parsed.command);
+            }, waitMs);
           }
           continue;
         }
@@ -589,6 +709,7 @@ export function startWakeWordListener(callbacks: {
   };
 
   recognition.onend = () => {
+    markMicReleased();
     if (!active) {
       callbacks.onStatusChange(false);
       return;
@@ -640,9 +761,10 @@ export function startWakeWordListener(callbacks: {
         coalesceTimer = null;
       }
       try {
+        beginMicReleaseWait(240);
         recognition.stop();
       } catch {
-        // ignore
+        markMicReleased();
       }
       callbacks.onStatusChange(false);
     };

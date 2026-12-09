@@ -604,9 +604,10 @@ export function resolveSafeOfflineAssistantCommand(
   if (!auth.isAuthenticated) {
     return {
       reply:
-        'Sign in or create an account to use the full Gemini-powered AI voice assistant, save accessibility preferences, and open protected pages.',
+        'I am temporarily in offline command mode because Gemini AI could not be reached. Please tap Retry in a moment, or ask me to open any public page or explain this screen.',
       targetUrl: null,
-      requiresSignIn: true,
+      requiresSignIn: false,
+      action: { type: 'none' },
     };
   }
 

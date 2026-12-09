@@ -38,6 +38,7 @@ import {
 import {
   isSpeechRecognitionSupported,
   isSpeechSynthesisSupported,
+  primeSpeechSynthesis,
   speakText,
   startVoiceListener,
   stopSpeaking,
@@ -158,6 +159,8 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
     wakeWordError,
     micPermissionDenied,
     micPermissionStatus,
+    voiceConversationMode,
+    setVoiceConversationMode,
     globalHostMounted,
     registerGlobalHost,
     isOpen,
@@ -204,12 +207,32 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const lastSubmittedRef = useRef<{ text: string; ts: number } | null>(null);
+  const startCaptureRef = useRef<(() => void) | null>(null);
+  const voiceConversationModeRef = useRef(voiceConversationMode);
+  voiceConversationModeRef.current = voiceConversationMode;
 
   const speechRecSupported = isSpeechRecognitionSupported();
   const ttsSupported = isSpeechSynthesisSupported();
   const currentPage = useMemo(
     () => getPageInfo(location.pathname),
     [location.pathname]
+  );
+
+  const finishVoiceTurn = useCallback(
+    (allowFollowUp: boolean) => {
+      if (
+        allowFollowUp &&
+        voiceConversationModeRef.current &&
+        speechRecSupported &&
+        !config.isNonSpeaking &&
+        !micPermissionDenied
+      ) {
+        startCaptureRef.current?.();
+        return;
+      }
+      resumeWakeAfterTurn();
+    },
+    [config.isNonSpeaking, micPermissionDenied, resumeWakeAfterTurn, speechRecSupported]
   );
 
   // Stop active push-to-talk listening cleanly if component unmounts
@@ -621,17 +644,22 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
       if (
         lowerClean.includes('stop listening') ||
         lowerClean === 'mute navi' ||
-        lowerClean === 'turn off wake word'
+        lowerClean === 'turn off wake word' ||
+        lowerClean === 'bye navi' ||
+        lowerClean === 'goodbye navi' ||
+        lowerClean === "that's all" ||
+        lowerClean === 'stop voice chat'
       ) {
+        setVoiceConversationMode(false);
         disableWakeWord();
-        const reply = 'Wake-word listening paused. You can tap the microphone button or enable Hey NAVI anytime in Settings.';
+        const reply = 'Voice listening paused. You can tap Voice Chat, the microphone button, or enable Hey NAVI anytime.';
         setMessages((prev) => [
           ...prev,
           {
             id: `a-mute-${Date.now()}`,
             role: 'assistant',
             content: reply,
-            actionSummary: 'Stopped Hey NAVI wake listening',
+            actionSummary: 'Stopped active voice listening',
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           },
         ]);
@@ -732,10 +760,11 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
           apiRes.action?.type !== 'explainCurrentPage'
         ) {
           deferredSpeechResume = true;
+          const canFollowUp = spokenInput && !normalizedAction?.requiresConfirmation;
           speakAssistantReply(
             apiRes.reply,
             spokenInput && voiceAllowedForTurn,
-            resumeWakeAfterTurn
+            () => finishVoiceTurn(canFollowUp)
           );
         }
       } catch (err) {
@@ -831,7 +860,7 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
       } finally {
         setThinking(false);
         if (!deferredSpeechResume) {
-          resumeWakeAfterTurn();
+          finishVoiceTurn(spokenInput);
         }
       }
     },
@@ -840,8 +869,10 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
       config.isBlind,
       config.isDeaf,
       config.vibrationAlerts,
+      currentPage?.title,
       disableWakeWord,
       executeStructuredAction,
+      finishVoiceTurn,
       location.pathname,
       messages,
       navigate,
@@ -851,6 +882,7 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
       resumeWakeAfterTurn,
       setActionState,
       setMessages,
+      setVoiceConversationMode,
       speakAssistantReply,
       speechRecSupported,
       thinking,
@@ -879,6 +911,7 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
       },
       onNoSpeech: () => {
         setLiveTranscript('');
+        setVoiceConversationMode(false);
         setActionState('IDLE', 'No command heard — tap mic or say "Hey NAVI" again');
       },
       onResult: (spoken) => {
@@ -891,6 +924,7 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
       onError: (msg) => {
         setListening(false);
         setLiveTranscript('');
+        setVoiceConversationMode(false);
         setErrorMsg(msg);
         setActionState('FAILED', 'Error • Microphone failed — use text input below');
         audioPriorityManager.endNaviInteraction();
@@ -916,15 +950,20 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
     preferences.preferredLanguage,
     resumeWakeAfterTurn,
     setActionState,
+    setVoiceConversationMode,
     submitPrompt,
     suspendWakeForTurn,
   ]);
 
+  startCaptureRef.current = startSingleVoiceCapture;
+
   function handleMicToggle() {
+    primeSpeechSynthesis();
     if (listening) {
       stopMicRef.current?.();
       stopMicRef.current = null;
       setListening(false);
+      setVoiceConversationMode(false);
       setActionState('IDLE', 'Voice capture stopped');
       audioPriorityManager.endNaviInteraction();
       resumeWakeAfterTurn();
@@ -934,6 +973,28 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
     stopSpeaking();
     setSpeaking(false);
     audioPriorityManager.beginNaviInteraction(10_000);
+    startSingleVoiceCapture();
+  }
+
+  function handleToggleVoiceChat() {
+    primeSpeechSynthesis();
+    if (voiceConversationMode) {
+      setVoiceConversationMode(false);
+      if (listening) {
+        stopMicRef.current?.();
+        stopMicRef.current = null;
+        setListening(false);
+      }
+      stopSpeaking();
+      setSpeaking(false);
+      audioPriorityManager.endNaviInteraction();
+      resumeWakeAfterTurn();
+      return;
+    }
+    stopSpeaking();
+    setSpeaking(false);
+    setVoiceConversationMode(true);
+    audioPriorityManager.beginNaviInteraction(12_000);
     startSingleVoiceCapture();
   }
 
@@ -1312,6 +1373,27 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
                               <Pause className="h-3 w-3" aria-hidden="true" /> Mute
                             </>
                           )}
+                        </button>
+                      )}
+                      {speechRecSupported && !micPermissionDenied && (
+                        <button
+                          type="button"
+                          onClick={handleToggleVoiceChat}
+                          aria-pressed={voiceConversationMode}
+                          aria-label={
+                            voiceConversationMode
+                              ? 'Stop continuous Voice Chat with NAVI'
+                              : 'Start continuous Voice Chat with NAVI'
+                          }
+                          className={clsx(
+                            'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer',
+                            voiceConversationMode
+                              ? 'bg-[#1D4ED8] border-[#1D4ED8] text-white'
+                              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#1D4ED8]'
+                          )}
+                        >
+                          <Mic className="h-3 w-3" aria-hidden="true" />
+                          {voiceConversationMode ? 'Voice Chat: ON' : 'Voice Chat'}
                         </button>
                       )}
                       {micPermissionDenied && (
