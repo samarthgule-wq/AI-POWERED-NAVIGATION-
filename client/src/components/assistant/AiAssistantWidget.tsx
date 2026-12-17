@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
+  Activity,
   ArrowUpRight,
   Check,
   ChevronDown,
@@ -36,6 +37,7 @@ import {
   validateClientRouteTarget,
 } from '../../lib/pageRegistry';
 import {
+  ensureMicrophoneReadyForSpeech,
   isSpeechRecognitionSupported,
   isSpeechSynthesisSupported,
   primeSpeechSynthesis,
@@ -46,6 +48,10 @@ import {
 import type { GeminiHealthStatus, NaviStructuredAction } from '../../types';
 import { NaviGuideLogo } from '../brand/NaviGuideLogo';
 import { Badge, Button } from '../ui/Primitives';
+import {
+  MicrophoneDiagnosticPanel,
+  isDevDiagnosticsAvailable,
+} from './MicrophoneDiagnosticPanel';
 
 type ChatTurn = import('../../contexts/AssistantContext').AssistantChatTurn;
 
@@ -159,6 +165,8 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
     wakeWordError,
     micPermissionDenied,
     micPermissionStatus,
+    lastRequestResult,
+    setLastRequestResult,
     voiceConversationMode,
     setVoiceConversationMode,
     globalHostMounted,
@@ -171,7 +179,7 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
     setMessages,
     clearMessages,
     audioSnapshot,
-    enableWakeWord,
+    requestMicAndEnableWake,
     disableWakeWord,
     setWakeWordPreferencePersistently,
     togglePauseWakeWord,
@@ -202,7 +210,11 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
   const [geminiHealth, setGeminiHealth] = useState<GeminiHealthStatus | null>(null);
   const [liveTranscript, setLiveTranscript] = useState<string>('');
   const [actionTrail, setActionTrail] = useState<string[]>([]);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
 
+  const devDiagAvailable = isDevDiagnosticsAvailable();
+  const isMountedRef = useRef(true);
+  const captureSeqRef = useRef(0);
   const stopMicRef = useRef<(() => void) | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -237,7 +249,10 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
 
   // Stop active push-to-talk listening cleanly if component unmounts
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      captureSeqRef.current += 1;
       stopMicRef.current?.();
       stopMicRef.current = null;
     };
@@ -749,6 +764,9 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
         };
 
         setMessages((prev) => [...prev, assistantTurn]);
+        setLastRequestResult(
+          `OK (${apiRes.model ?? 'Gemini'}): ${apiRes.action?.type ?? 'reply'}`
+        );
         setLiveTranscript('');
         announce(apiRes.reply, { speak: false });
 
@@ -844,6 +862,11 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
               }),
             },
           ]);
+          setLastRequestResult(
+            offlineActionSummary
+              ? `FALLBACK (${offlineActionSummary}): Gemini unavailable (${msg})`
+              : `FALLBACK: ${msg}`
+          );
           setLiveTranscript('');
           if (config.isBlind || (spokenInput && voiceAllowedForTurn)) {
             deferredSpeechResume = true;
@@ -851,6 +874,7 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
           }
         } else {
           setActionState('FAILED', 'Error — check alert below');
+          setLastRequestResult(`ERROR: ${msg}`);
           setLiveTranscript('');
           if (config.isBlind || (spokenInput && voiceAllowedForTurn)) {
             deferredSpeechResume = true;
@@ -892,29 +916,26 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
     ]
   );
 
-  const startSingleVoiceCapture = useCallback(() => {
-    suspendWakeForTurn();
-    stopMicRef.current?.();
-    setErrorMsg(null);
-    setLiveTranscript('');
-    setListening(true);
-    setActionState('LISTENING', 'Listening for your command...');
-
+  const beginSpeechCaptureSession = useCallback(() => {
+    if (!isMountedRef.current) return;
     let receivedResult = false;
     const cancel = startVoiceListener({
       lang:
         preferences.assistantPreferences?.voiceLanguage ||
         (preferences.preferredLanguage === 'en' ? 'en-US' : preferences.preferredLanguage),
       onInterim: (partial) => {
+        if (!isMountedRef.current) return;
         setLiveTranscript(partial);
         setActionState('HEARING', `Hearing you: "${partial}"`);
       },
       onNoSpeech: () => {
+        if (!isMountedRef.current) return;
         setLiveTranscript('');
         setVoiceConversationMode(false);
         setActionState('IDLE', 'No command heard — tap mic or say "Hey NAVI" again');
       },
       onResult: (spoken) => {
+        if (!isMountedRef.current) return;
         receivedResult = true;
         setLiveTranscript(spoken);
         setListening(false);
@@ -922,6 +943,7 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
         void submitPrompt(spoken, { spokenInput: true });
       },
       onError: (msg) => {
+        if (!isMountedRef.current) return;
         setListening(false);
         setLiveTranscript('');
         setVoiceConversationMode(false);
@@ -931,6 +953,7 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
         resumeWakeAfterTurn();
       },
       onEnd: () => {
+        if (!isMountedRef.current) return;
         setListening(false);
         if (!receivedResult) {
           audioPriorityManager.endNaviInteraction();
@@ -952,6 +975,50 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
     setActionState,
     setVoiceConversationMode,
     submitPrompt,
+  ]);
+
+  const startSingleVoiceCapture = useCallback(() => {
+    captureSeqRef.current += 1;
+    const captureId = captureSeqRef.current;
+    suspendWakeForTurn();
+    stopMicRef.current?.();
+    stopMicRef.current = null;
+    setErrorMsg(null);
+    setLiveTranscript('');
+
+    // Verify a real active MediaStream audio track via getUserMedia before opening SpeechRecognition
+    // when browser exposes mediaDevices (preserves synchronous JSDOM mock compatibility when absent).
+    const hasMediaDevices =
+      typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function';
+    if (!hasMediaDevices) {
+      setListening(true);
+      setActionState('LISTENING', 'Listening for your command...');
+      beginSpeechCaptureSession();
+      return;
+    }
+
+    setListening(true);
+    setActionState('INITIALIZING', 'Verifying microphone permission and active audio track...');
+    void ensureMicrophoneReadyForSpeech().then((ready) => {
+      if (!isMountedRef.current || captureSeqRef.current !== captureId) return;
+      if (!ready.ok) {
+        const msg = ready.error ?? 'Microphone is unavailable.';
+        setListening(false);
+        setVoiceConversationMode(false);
+        setErrorMsg(msg);
+        setActionState('FAILED', msg);
+        audioPriorityManager.endNaviInteraction();
+        resumeWakeAfterTurn();
+        return;
+      }
+      setActionState('LISTENING', 'Listening for your command...');
+      beginSpeechCaptureSession();
+    });
+  }, [
+    beginSpeechCaptureSession,
+    resumeWakeAfterTurn,
+    setActionState,
+    setVoiceConversationMode,
     suspendWakeForTurn,
   ]);
 
@@ -960,6 +1027,7 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
   function handleMicToggle() {
     primeSpeechSynthesis();
     if (listening) {
+      captureSeqRef.current += 1;
       stopMicRef.current?.();
       stopMicRef.current = null;
       setListening(false);
@@ -1217,6 +1285,23 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
                   Stop
                 </button>
               )}
+              {devDiagAvailable && (
+                <button
+                  type="button"
+                  onClick={() => setShowDiagnostics((prev) => !prev)}
+                  aria-pressed={showDiagnostics}
+                  aria-label="Toggle developer microphone diagnostics"
+                  title="Developer Mic Diagnostics"
+                  className={clsx(
+                    'min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl cursor-pointer',
+                    showDiagnostics
+                      ? 'bg-[#38BDF8] text-slate-950'
+                      : 'text-slate-200 hover:bg-white/15'
+                  )}
+                >
+                  <Activity className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setMinimized((m) => !m)}
@@ -1331,7 +1416,13 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => void setWakeWordPreferencePersistently(!wakeWordEnabled)}
+                        onClick={() => {
+                          if (!wakeWordEnabled && micPermissionStatus === 'prompt') {
+                            void requestMicAndEnableWake();
+                          } else {
+                            void setWakeWordPreferencePersistently(!wakeWordEnabled);
+                          }
+                        }}
                         disabled={!wakeWordSupported}
                         aria-pressed={wakeWordEnabled}
                         className={clsx(
@@ -1396,10 +1487,20 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
                           {voiceConversationMode ? 'Voice Chat: ON' : 'Voice Chat'}
                         </button>
                       )}
+                      {micPermissionStatus === 'prompt' && !wakeWordEnabled && speechRecSupported && (
+                        <button
+                          type="button"
+                          onClick={() => void requestMicAndEnableWake()}
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-600 bg-sky-50 px-2 py-1 text-[11px] font-bold text-sky-950 dark:bg-sky-950/60 dark:text-sky-100 cursor-pointer"
+                        >
+                          <Mic className="h-3 w-3" aria-hidden="true" />
+                          Enable Mic
+                        </button>
+                      )}
                       {micPermissionDenied && (
                         <button
                           type="button"
-                          onClick={() => enableWakeWord()}
+                          onClick={() => void requestMicAndEnableWake()}
                           className="inline-flex items-center gap-1 rounded-lg border border-amber-500 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-950 dark:bg-amber-950/60 dark:text-amber-100 cursor-pointer"
                         >
                           Retry Mic
@@ -1456,6 +1557,20 @@ export function AiAssistantWidget({ isGlobalHost = false }: { isGlobalHost?: boo
                   </div>
                 )}
               </div>
+
+              {devDiagAvailable && showDiagnostics && (
+                <MicrophoneDiagnosticPanel
+                  geminiHealth={geminiHealth}
+                  lastRequestResult={lastRequestResult}
+                  language={
+                    preferences.assistantPreferences?.voiceLanguage ||
+                    (preferences.preferredLanguage === 'en' ? 'en-US' : preferences.preferredLanguage)
+                  }
+                  onRefreshGemini={() => void refreshGeminiHealth(true)}
+                  onBeforeAudioCapture={() => suspendWakeForTurn()}
+                  onAfterAudioCapture={() => resumeWakeAfterTurn()}
+                />
+              )}
 
               {/* Conversation Body */}
               <div className="flex-1 overflow-y-auto p-4 space-y-3 min-h-[200px] max-h-[42vh]">

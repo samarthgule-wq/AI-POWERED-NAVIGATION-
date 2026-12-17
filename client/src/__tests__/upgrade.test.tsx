@@ -1365,6 +1365,11 @@ describe('NAVIGUIDE AI Upgrade — Geocoding, Gemini Voice Assistant & Profile A
       woke: true,
       command: 'open settings',
     });
+    expect(extractWakeWordCommand('Hello NAVI', 'normal')).toEqual({
+      woke: true,
+      command: '',
+    });
+    Reflect.deleteProperty(navigator as unknown as Record<string, unknown>, 'mediaDevices');
   });
 
   it('suspends wake listener on "Hey NAVI", replies aloud & in chat, captures follow-up voice instruction, and calls Gemini cleanly', async () => {
@@ -1910,6 +1915,168 @@ describe('NAVIGUIDE AI Upgrade — Geocoding, Gemini Voice Assistant & Profile A
     expect(receivedTurns.length).toBe(2);
     expect((receivedTurns[1].history ?? []).some((h) => h.content.includes('why is the sky blue'))).toBe(true);
 
+    Reflect.deleteProperty(window as unknown as Record<string, unknown>, 'SpeechRecognition');
+  });
+
+  it('verifies getUserMedia audio track lifecycle for granted, denied, and unavailable microphones and supports Dev Mic Diagnostics self-test', async () => {
+    const instances: Array<{
+      continuous: boolean;
+      onresult: ((e: unknown) => void) | null;
+      onerror: ((e: { error: string }) => void) | null;
+      onend: (() => void) | null;
+      start: ReturnType<typeof vi.fn>;
+      stop: ReturnType<typeof vi.fn>;
+    }> = [];
+
+    class DiagSpeechRecognition {
+      continuous = false;
+      interimResults = false;
+      maxAlternatives = 1;
+      lang = 'en-US';
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: ((e: { error: string }) => void) | null = null;
+      onend: (() => void) | null = null;
+      start = vi.fn();
+      stop = vi.fn(() => {
+        this.onend?.();
+      });
+      constructor() {
+        instances.push(this);
+      }
+    }
+
+    Object.defineProperty(window, 'SpeechRecognition', {
+      configurable: true,
+      writable: true,
+      value: DiagSpeechRecognition,
+    });
+
+    const stopTrackSpy = vi.fn();
+    let mode: 'granted' | 'denied' | 'missing' = 'granted';
+    const getUserMediaSpy = vi.fn(async () => {
+      if (mode === 'denied') {
+        throw new DOMException('Permission denied', 'NotAllowedError');
+      }
+      if (mode === 'missing') {
+        throw new DOMException('Requested device not found', 'NotFoundError');
+      }
+      return {
+        getAudioTracks: () => [
+          {
+            readyState: 'live',
+            label: 'Test USB Condenser Mic',
+            stop: stopTrackSpy,
+            onended: null,
+          },
+        ],
+        getTracks: () => [{ readyState: 'live', stop: stopTrackSpy }],
+      };
+    });
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: getUserMediaSpy },
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (inputUrl) => {
+      const url = String(inputUrl);
+      if (url.includes('/assistant/status')) {
+        return new Response(
+          JSON.stringify({
+            configured: true,
+            reachable: true,
+            status: 'READY',
+            model: 'gemini-2.5-flash',
+            message: 'Gemini connected',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/assistant/chat')) {
+        return new Response(
+          JSON.stringify({
+            reply: 'Opening Settings page.',
+            action: { type: 'navigateToPage', targetUrl: '/settings', requiresConfirmation: false },
+            targetUrl: '/settings',
+            shouldSpeak: false,
+            model: 'gemini-2.5-flash',
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderWithProviders(
+      '/',
+      <>
+        <Routes>
+          <Route path="/" element={<div>Home Diagnostics Test</div>} />
+          <Route path="/settings" element={<div data-testid="diag-settings-page">Settings Page</div>} />
+        </Routes>
+        <AiAssistantWidget isGlobalHost />
+      </>
+    );
+
+    // Open assistant and verify Dev Mic Diagnostics button renders in dev/test mode
+    await waitFor(() => {
+      expect(instances.length).toBeGreaterThanOrEqual(1);
+    });
+    const openBtn = screen.getByRole('button', { name: /Open NAVIGUIDE AI Assistant/i });
+    fireEvent.click(openBtn);
+
+    const diagBtn = await screen.findByRole('button', {
+      name: /Toggle developer microphone diagnostics/i,
+    });
+    fireEvent.click(diagBtn);
+    await screen.findByTestId('mic-diagnostic-panel');
+
+    // 1. Run real Test Microphone flow -> acquires live track, releases it, waits for transcript -> PASSED
+    fireEvent.click(screen.getByRole('button', { name: /^Test Microphone$/i }));
+    await waitFor(
+      () => {
+        expect(getUserMediaSpy).toHaveBeenCalled();
+        expect(stopTrackSpy).toHaveBeenCalled();
+        expect(screen.getByText(/Speak a short sentence now/i)).toBeTruthy();
+      },
+      { timeout: 2500 }
+    );
+
+    const diagRec = instances[instances.length - 1];
+    diagRec.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: 'Open Settings' } }],
+    });
+
+    await screen.findByText(/SELF-TEST PASSED/i);
+    await screen.findByText(/PASSED: Audio track verified & recognized "Open Settings"/i);
+
+    // 2. Permission Denied test -> must NOT report PASSED or Listening
+    mode = 'denied';
+    fireEvent.click(screen.getByRole('button', { name: /^Test Microphone$/i }));
+    await screen.findByText(/SELF-TEST FAILED/i);
+    await screen.findAllByText(/Microphone permission was denied/i);
+
+    // 3. Microphone Unavailable test -> clear device error
+    mode = 'missing';
+    fireEvent.click(screen.getByRole('button', { name: /^Test Microphone$/i }));
+    await screen.findAllByText(/No microphone hardware was found on this device/i);
+
+    // 4. Granted manual Mic button verifies live audio stream & sends transcript to Gemini
+    mode = 'granted';
+    const beforeMicCount = instances.length;
+    fireEvent.click(screen.getByRole('button', { name: /Speak voice command/i }));
+    await waitFor(() => {
+      expect(instances.length).toBeGreaterThan(beforeMicCount);
+    });
+    const manualRec = instances[instances.length - 1];
+    manualRec.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: 'Open Settings' } }],
+    });
+    await screen.findByTestId('diag-settings-page');
+
+    Reflect.deleteProperty(navigator as unknown as Record<string, unknown>, 'mediaDevices');
     Reflect.deleteProperty(window as unknown as Record<string, unknown>, 'SpeechRecognition');
   });
 });

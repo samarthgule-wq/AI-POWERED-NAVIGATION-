@@ -13,9 +13,12 @@ import {
   type AudioPrioritySnapshot,
 } from '../lib/audioPriorityManager';
 import {
+  ensureMicrophoneReadyForSpeech,
   getMicrophonePermissionState,
   isSpeechRecognitionSupported,
   startWakeWordListener,
+  updateMicDiagnosticError,
+  updateMicDiagnosticPermission,
   type MicrophonePermissionStatus,
 } from '../lib/speech';
 import { useAccessibility, useAccessibilityConfig } from './AccessibilityContext';
@@ -108,6 +111,8 @@ interface AssistantContextValue {
   wakeWordError: string | null;
   micPermissionDenied: boolean;
   micPermissionStatus: MicrophonePermissionStatus;
+  lastRequestResult: string | null;
+  setLastRequestResult: (result: string | null) => void;
   voiceConversationMode: boolean;
   setVoiceConversationMode: (enabled: boolean | ((prev: boolean) => boolean)) => void;
   globalHostMounted: boolean;
@@ -121,6 +126,7 @@ interface AssistantContextValue {
   clearMessages: () => void;
   audioSnapshot: AudioPrioritySnapshot;
   enableWakeWord: () => void;
+  requestMicAndEnableWake: () => Promise<boolean>;
   disableWakeWord: () => void;
   setWakeWordPreferencePersistently: (enabled: boolean) => Promise<void>;
   togglePauseWakeWord: () => void;
@@ -167,6 +173,8 @@ const FALLBACK_ASSISTANT_CONTEXT: AssistantContextValue = {
   wakeWordError: null,
   micPermissionDenied: false,
   micPermissionStatus: 'unsupported',
+  lastRequestResult: null,
+  setLastRequestResult: NOOP,
   voiceConversationMode: false,
   setVoiceConversationMode: NOOP,
   globalHostMounted: false,
@@ -186,6 +194,7 @@ const FALLBACK_ASSISTANT_CONTEXT: AssistantContextValue = {
     lastNaviSpeechEndedAt: 0,
   },
   enableWakeWord: NOOP,
+  requestMicAndEnableWake: async () => false,
   disableWakeWord: NOOP,
   setWakeWordPreferencePersistently: NOOP_ASYNC,
   togglePauseWakeWord: NOOP,
@@ -246,9 +255,13 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const [wakeSuspendedForTurn, setWakeSuspendedForTurn] = useState(false);
   const [wakeWordError, setWakeWordError] = useState<string | null>(null);
   const [micPermissionDenied, setMicPermissionDenied] = useState(false);
+  const hasNativePermissionsQuery =
+    typeof navigator !== 'undefined' && typeof navigator.permissions?.query === 'function';
   const [micPermissionStatus, setMicPermissionStatus] = useState<MicrophonePermissionStatus>(() =>
-    isSpeechRecognitionSupported() ? 'prompt' : 'unsupported'
+    isSpeechRecognitionSupported() ? (hasNativePermissionsQuery ? 'prompt' : 'unsupported') : 'unsupported'
   );
+  const [permCheckReady, setPermCheckReady] = useState<boolean>(() => !hasNativePermissionsQuery);
+  const [lastRequestResult, setLastRequestResult] = useState<string | null>(null);
   const [voiceConversationMode, setVoiceConversationMode] = useState(false);
   const [globalHostCount, setGlobalHostCount] = useState(0);
   const [isOpen, setIsOpen] = useState(false);
@@ -258,6 +271,13 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     audioPriorityManager.getSnapshot()
   );
   const wakeWordSupported = isSpeechRecognitionSupported();
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   const prevDesiredWakeRef = useRef<{ key: string; wanted: boolean } | null>(null);
 
   const registerGlobalHost = useCallback(() => {
@@ -425,8 +445,11 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
 
   const enableWakeWord = useCallback(() => {
     if (!isSpeechRecognitionSupported()) {
-      setWakeWordError('Voice recognition is not supported in this browser.');
+      const msg = 'Voice recognition is not supported in this browser.';
+      setWakeWordError(msg);
       setMicPermissionStatus('unsupported');
+      updateMicDiagnosticError(msg);
+      updateMicDiagnosticPermission('unsupported');
       setWakeListeningActive(false);
       setWakeWordEnabled(false);
       setActionStatus('FAILED');
@@ -441,6 +464,34 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     setStatusDetail('Initializing microphone listener for "Hey NAVI"...');
     setWakeWordEnabled(true);
   }, []);
+
+  const requestMicAndEnableWake = useCallback(async (): Promise<boolean> => {
+    setActionStatus('INITIALIZING');
+    setStatusDetail('Requesting microphone permission and verifying audio stream...');
+    const ready = await ensureMicrophoneReadyForSpeech();
+    if (!isMountedRef.current) return false;
+    if (!ready.ok) {
+      const msg = ready.error ?? 'Microphone access is unavailable.';
+      const denied = ready.permissionStatus === 'denied';
+      setMicPermissionStatus(ready.permissionStatus);
+      updateMicDiagnosticPermission(ready.permissionStatus);
+      setMicPermissionDenied(denied);
+      setWakeWordError(msg);
+      if (denied) {
+        setWakeWordEnabled(false);
+        setWakeListeningActive(false);
+      }
+      setActionStatus('FAILED');
+      setStatusDetail(msg);
+      return false;
+    }
+    setMicPermissionStatus('granted');
+    updateMicDiagnosticPermission('granted');
+    setMicPermissionDenied(false);
+    setWakeWordError(null);
+    enableWakeWord();
+    return true;
+  }, [enableWakeWord]);
 
   const disableWakeWord = useCallback(() => {
     stopWakeListener();
@@ -538,6 +589,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       if (!mounted) return;
       if (state === 'denied') {
         setMicPermissionStatus('denied');
+        updateMicDiagnosticPermission('denied');
         setMicPermissionDenied(true);
         setWakeListeningActive(false);
         setWakeWordEnabled(false);
@@ -548,10 +600,13 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         );
       } else if (state === 'granted') {
         setMicPermissionStatus('granted');
+        updateMicDiagnosticPermission('granted');
         setMicPermissionDenied(false);
         setWakeWordError(null);
       } else if (state === 'prompt') {
         setMicPermissionStatus('prompt');
+        updateMicDiagnosticPermission('prompt');
+        setMicPermissionDenied(false);
       }
     };
 
@@ -559,10 +614,12 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       if (!mounted) return;
       if (permState !== 'unsupported') {
         setMicPermissionStatus(permState);
+        updateMicDiagnosticPermission(permState);
       }
       if (permState === 'denied') {
         syncPermissionState('denied');
       }
+      setPermCheckReady(true);
     });
 
     if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
@@ -572,11 +629,14 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
           if (!mounted) return;
           statusObj = perm;
           syncPermissionState(perm.state);
+          setPermCheckReady(true);
           perm.onchange = () => syncPermissionState(perm.state);
         })
         .catch(() => {
-          // Permissions API unavailable in this browser
+          if (mounted) setPermCheckReady(true);
         });
+    } else {
+      setPermCheckReady(true);
     }
 
     return () => {
@@ -589,6 +649,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
 
   // Auto-initialize and sync NAVI wake-word detection from Settings or guest preference
   useEffect(() => {
+    if (!permCheckReady) return;
     const activeSessionKey = user ? user.id : 'guest';
     const storedAssistantPrefs = user
       ? user.preferences.assistantPreferences ?? preferences.assistantPreferences
@@ -600,6 +661,20 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     const wanted = Boolean(
       naviOn && wakePrefOn && wakeWordSupported && !config.isNonSpeaking && !micPermissionDenied
     );
+
+    // On browsers whose Permissions API reports "prompt", wait for an explicit user gesture (Enable Mic / Mic)
+    // instead of firing SpeechRecognition.start() un-gestured and triggering an automatic 'not-allowed' failure.
+    if (wanted && micPermissionStatus === 'prompt' && hasNativePermissionsQuery) {
+      if (!wakeWordEnabled) {
+        setActionStatus((prev) => (prev === 'FAILED' ? prev : 'IDLE'));
+        setStatusDetail((prev) =>
+          prev === 'NAVI Ready' || prev.includes('Initializing')
+            ? 'Tap Enable Mic or Mic to grant microphone access for "Hey NAVI"'
+            : prev
+        );
+      }
+      return;
+    }
 
     const prev = prevDesiredWakeRef.current;
     prevDesiredWakeRef.current = { key: activeSessionKey, wanted };
@@ -613,13 +688,17 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
 
     const sessionChanged = !prev || prev.key !== activeSessionKey;
     const reenabled = Boolean(prev && !prev.wanted && wanted);
-    if ((sessionChanged || reenabled) && !wakeWordEnabled) {
+    const permBecameGranted = micPermissionStatus === 'granted' && !wakeWordEnabled;
+    if ((sessionChanged || reenabled || permBecameGranted) && !wakeWordEnabled) {
       enableWakeWord();
     }
   }, [
     config.isNonSpeaking,
     enableWakeWord,
+    hasNativePermissionsQuery,
     micPermissionDenied,
+    micPermissionStatus,
+    permCheckReady,
     preferences.assistantPreferences,
     stopWakeListener,
     user,
@@ -753,6 +832,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         wakeWordError,
         micPermissionDenied,
         micPermissionStatus,
+        lastRequestResult,
+        setLastRequestResult,
         voiceConversationMode,
         setVoiceConversationMode,
         globalHostMounted: globalHostCount > 0,
@@ -766,6 +847,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         clearMessages,
         audioSnapshot,
         enableWakeWord,
+        requestMicAndEnableWake,
         disableWakeWord,
         setWakeWordPreferencePersistently,
         togglePauseWakeWord,

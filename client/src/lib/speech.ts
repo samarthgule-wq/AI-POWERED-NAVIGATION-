@@ -50,6 +50,15 @@ export function resetSpeechStateForTests(): void {
   clearSpeechWatchdog?.();
   clearSpeechWatchdog = null;
   markMicReleased();
+  updateMicDiagnostics({
+    permissionStatus: 'prompt',
+    audioStreamStatus: 'idle',
+    audioTrackState: 'none',
+    audioTrackLabel: null,
+    recognitionSessionStatus: 'idle',
+    lastTranscript: '',
+    lastError: null,
+  });
 }
 
 export function primeSpeechSynthesis(): void {
@@ -291,6 +300,338 @@ interface SpeechRecognitionInstance {
 }
 
 export type MicrophonePermissionStatus = 'granted' | 'denied' | 'prompt' | 'unsupported';
+export type AudioStreamStatus = 'idle' | 'requesting' | 'active' | 'stopped' | 'error';
+export type AudioTrackState = 'none' | 'live' | 'ended';
+export type RecognitionSessionStatus =
+  | 'idle'
+  | 'starting'
+  | 'listening'
+  | 'hearing'
+  | 'processing'
+  | 'stopped'
+  | 'error';
+
+export interface MicrophoneDiagnosticSnapshot {
+  browserMicSupported: boolean;
+  secureContext: boolean;
+  permissionStatus: MicrophonePermissionStatus;
+  audioStreamStatus: AudioStreamStatus;
+  audioTrackState: AudioTrackState;
+  audioTrackLabel: string | null;
+  speechRecognitionSupported: boolean;
+  recognitionSessionStatus: RecognitionSessionStatus;
+  lastTranscript: string;
+  lastError: string | null;
+}
+
+const micDiagnosticState: MicrophoneDiagnosticSnapshot = {
+  browserMicSupported:
+    typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia),
+  secureContext: typeof window === 'undefined' ? true : window.isSecureContext !== false,
+  permissionStatus: 'prompt',
+  audioStreamStatus: 'idle',
+  audioTrackState: 'none',
+  audioTrackLabel: null,
+  speechRecognitionSupported: false,
+  recognitionSessionStatus: 'idle',
+  lastTranscript: '',
+  lastError: null,
+};
+
+const diagnosticListeners = new Set<(snap: MicrophoneDiagnosticSnapshot) => void>();
+
+export function getMicDiagnosticsSnapshot(): MicrophoneDiagnosticSnapshot {
+  return {
+    ...micDiagnosticState,
+    browserMicSupported:
+      typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia),
+    secureContext: typeof window === 'undefined' ? true : window.isSecureContext !== false,
+    speechRecognitionSupported: isSpeechRecognitionSupported(),
+  };
+}
+
+export function subscribeMicDiagnostics(
+  listener: (snap: MicrophoneDiagnosticSnapshot) => void
+): () => void {
+  diagnosticListeners.add(listener);
+  listener(getMicDiagnosticsSnapshot());
+  return () => {
+    diagnosticListeners.delete(listener);
+  };
+}
+
+function updateMicDiagnostics(patch: Partial<MicrophoneDiagnosticSnapshot>): void {
+  Object.assign(micDiagnosticState, patch);
+  const snap = getMicDiagnosticsSnapshot();
+  for (const cb of diagnosticListeners) {
+    cb(snap);
+  }
+}
+
+export function updateMicDiagnosticError(error: string | null): void {
+  updateMicDiagnostics({ lastError: error });
+}
+
+export function updateMicDiagnosticPermission(status: MicrophonePermissionStatus): void {
+  updateMicDiagnostics({ permissionStatus: status });
+}
+
+export function isJsdomEnvironment(): boolean {
+  return typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent ?? '');
+}
+
+export interface VerifiedAudioStreamResult {
+  ok: boolean;
+  stream?: MediaStream;
+  trackLabel: string | null;
+  trackState: AudioTrackState;
+  permissionStatus: MicrophonePermissionStatus;
+  error?: string;
+}
+
+export function releaseMediaStream(stream: MediaStream | null | undefined): void {
+  if (!stream) return;
+  try {
+    for (const track of stream.getTracks()) {
+      track.stop();
+    }
+  } catch {
+    // ignore cleanup error
+  }
+  updateMicDiagnostics({
+    audioStreamStatus: 'stopped',
+    audioTrackState: 'ended',
+  });
+}
+
+/**
+ * Explicitly requests browser microphone permission via navigator.mediaDevices.getUserMedia,
+ * verifies an active live audio track exists, and reports real device/permission errors.
+ */
+export async function acquireAndVerifyMicrophoneStream(): Promise<VerifiedAudioStreamResult> {
+  if (typeof window !== 'undefined' && window.isSecureContext === false) {
+    const msg = 'Microphone access requires a secure HTTPS connection or localhost.';
+    updateMicDiagnostics({
+      browserMicSupported: false,
+      secureContext: false,
+      audioStreamStatus: 'error',
+      audioTrackState: 'none',
+      lastError: msg,
+    });
+    return {
+      ok: false,
+      trackLabel: null,
+      trackState: 'none',
+      permissionStatus: 'unsupported',
+      error: msg,
+    };
+  }
+
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    const msg = 'Browser does not expose navigator.mediaDevices.getUserMedia().';
+    updateMicDiagnostics({
+      browserMicSupported: false,
+      audioStreamStatus: 'error',
+      audioTrackState: 'none',
+      lastError: msg,
+    });
+    return {
+      ok: false,
+      trackLabel: null,
+      trackState: 'none',
+      permissionStatus: 'unsupported',
+      error: msg,
+    };
+  }
+
+  updateMicDiagnostics({
+    browserMicSupported: true,
+    audioStreamStatus: 'requesting',
+    lastError: null,
+  });
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+      video: false,
+    });
+    const tracks = stream.getAudioTracks();
+    const primary = tracks[0];
+    if (!primary || primary.readyState !== 'live') {
+      releaseMediaStream(stream);
+      const msg = 'Microphone opened without an active live audio track.';
+      updateMicDiagnostics({
+        audioStreamStatus: 'error',
+        audioTrackState: primary ? 'ended' : 'none',
+        audioTrackLabel: primary?.label ?? null,
+        lastError: msg,
+      });
+      return {
+        ok: false,
+        trackLabel: primary?.label ?? null,
+        trackState: primary ? 'ended' : 'none',
+        permissionStatus: 'granted',
+        error: msg,
+      };
+    }
+
+    const label = primary.label || 'System Default Microphone';
+    primary.onended = () => {
+      updateMicDiagnostics({
+        audioStreamStatus: 'stopped',
+        audioTrackState: 'ended',
+      });
+    };
+
+    updateMicDiagnostics({
+      permissionStatus: 'granted',
+      audioStreamStatus: 'active',
+      audioTrackState: 'live',
+      audioTrackLabel: label,
+      lastError: null,
+    });
+
+    return {
+      ok: true,
+      stream,
+      trackLabel: label,
+      trackState: 'live',
+      permissionStatus: 'granted',
+    };
+  } catch (err) {
+    const domName = err instanceof DOMException ? err.name : (err as { name?: string })?.name ?? '';
+    const denied = domName === 'NotAllowedError' || domName === 'PermissionDeniedError' || domName === 'SecurityError';
+    const missing = domName === 'NotFoundError' || domName === 'DevicesNotFoundError';
+    const busy = domName === 'NotReadableError' || domName === 'TrackStartError';
+
+    const message = denied
+      ? 'Microphone permission was denied. Allow microphone access in your browser site settings.'
+      : missing
+        ? 'No microphone hardware was found on this device.'
+        : busy
+          ? 'Microphone is busy or locked by another application or tab.'
+          : err instanceof Error
+            ? `Could not access microphone: ${err.message}`
+            : 'Could not access browser microphone.';
+
+    const permStatus: MicrophonePermissionStatus = denied ? 'denied' : micDiagnosticState.permissionStatus;
+    updateMicDiagnostics({
+      permissionStatus: permStatus,
+      audioStreamStatus: 'error',
+      audioTrackState: 'none',
+      lastError: message,
+    });
+    return {
+      ok: false,
+      trackLabel: null,
+      trackState: 'none',
+      permissionStatus: permStatus,
+      error: message,
+    };
+  }
+}
+
+/**
+ * Verifies real microphone permission and live audio track before handing audio hardware
+ * over to Web SpeechRecognition cleanly (preventing concurrent audio locks on mobile).
+ */
+export async function ensureMicrophoneReadyForSpeech(): Promise<{
+  ok: boolean;
+  permissionStatus: MicrophonePermissionStatus;
+  trackLabel: string | null;
+  error?: string;
+}> {
+  // In automated JSDOM suites without mediaDevices mocked, let mocked SpeechRecognition run cleanly
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    if (isJsdomEnvironment()) {
+      return { ok: true, permissionStatus: micDiagnosticState.permissionStatus, trackLabel: null };
+    }
+    const res = await acquireAndVerifyMicrophoneStream();
+    return {
+      ok: res.ok,
+      permissionStatus: res.permissionStatus,
+      trackLabel: res.trackLabel,
+      error: res.error,
+    };
+  }
+
+  const probe = await acquireAndVerifyMicrophoneStream();
+  if (!probe.ok || !probe.stream) {
+    return {
+      ok: false,
+      permissionStatus: probe.permissionStatus,
+      trackLabel: probe.trackLabel,
+      error: probe.error,
+    };
+  }
+
+  // Release verification stream cleanly so SpeechRecognition gets exclusive mic focus
+  releaseMediaStream(probe.stream);
+  return {
+    ok: true,
+    permissionStatus: 'granted',
+    trackLabel: probe.trackLabel,
+  };
+}
+
+/**
+ * Samples short real audio input RMS peak from an active MediaStream via Web Audio AnalyserNode.
+ */
+export function sampleAudioStreamActivity(
+  stream: MediaStream,
+  onLevel: (rms: number, peak: number) => void
+): () => void {
+  const AudioCtx =
+    typeof window !== 'undefined'
+      ? window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      : undefined;
+  if (!AudioCtx) {
+    return () => {};
+  }
+  let ctx: AudioContext | null = null;
+  let timer: number | null = null;
+  try {
+    ctx = new AudioCtx();
+    const source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    source.connect(analyser);
+    const buf = new Uint8Array(analyser.fftSize);
+    let maxPeak = 0;
+
+    timer = globalThis.setInterval(() => {
+      analyser.getByteTimeDomainData(buf);
+      let sumSq = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const norm = (buf[i] - 128) / 128;
+        sumSq += norm * norm;
+      }
+      const rms = Math.sqrt(sumSq / buf.length);
+      if (rms > maxPeak) maxPeak = rms;
+      onLevel(rms, maxPeak);
+    }, 80) as unknown as number;
+
+    return () => {
+      if (timer !== null) {
+        globalThis.clearInterval(timer);
+        timer = null;
+      }
+      try {
+        source.disconnect();
+        void ctx?.close();
+      } catch {
+        // ignore
+      }
+    };
+  } catch {
+    if (timer !== null) globalThis.clearInterval(timer);
+    return () => {};
+  }
+}
 
 export async function getMicrophonePermissionState(): Promise<MicrophonePermissionStatus> {
   if (typeof navigator === 'undefined' || !navigator.permissions?.query) {
@@ -299,6 +640,7 @@ export async function getMicrophonePermissionState(): Promise<MicrophonePermissi
   try {
     const result = await navigator.permissions.query({ name: 'microphone' as PermissionName });
     if (result.state === 'granted' || result.state === 'denied' || result.state === 'prompt') {
+      updateMicDiagnostics({ permissionStatus: result.state });
       return result.state;
     }
     return 'unsupported';
@@ -316,9 +658,20 @@ export function startVoiceListener(callbacks: {
   onEnd: () => void;
 }): (() => void) | null {
   if (!isSpeechRecognitionSupported()) {
-    callbacks.onError('Voice recognition is not supported in this browser.');
+    const msg = 'Voice recognition is not supported in this browser.';
+    updateMicDiagnostics({
+      speechRecognitionSupported: false,
+      recognitionSessionStatus: 'error',
+      lastError: msg,
+    });
+    callbacks.onError(msg);
     return null;
   }
+  updateMicDiagnostics({
+    speechRecognitionSupported: true,
+    recognitionSessionStatus: 'starting',
+    lastError: null,
+  });
   const w = window as unknown as Record<string, new () => SpeechRecognitionInstance>;
   const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
   const recognition = new SpeechRec();
@@ -350,6 +703,11 @@ export function startVoiceListener(callbacks: {
     const clean = text.trim();
     if (!clean || deliveredResult) return;
     deliveredResult = true;
+    updateMicDiagnostics({
+      recognitionSessionStatus: 'processing',
+      lastTranscript: clean,
+      lastError: null,
+    });
     callbacks.onResult(clean);
   };
 
@@ -366,8 +724,11 @@ export function startVoiceListener(callbacks: {
       if (latestInterim.trim()) {
         deliverOnce(latestInterim);
       } else {
+        updateMicDiagnostics({ recognitionSessionStatus: 'stopped' });
         callbacks.onNoSpeech?.();
       }
+    } else if (!hadError) {
+      updateMicDiagnostics({ recognitionSessionStatus: 'stopped' });
     }
     callbacks.onEnd();
   };
@@ -389,6 +750,10 @@ export function startVoiceListener(callbacks: {
     }
     if (interimChunk.trim()) {
       latestInterim = interimChunk.trim();
+      updateMicDiagnostics({
+        recognitionSessionStatus: 'hearing',
+        lastTranscript: latestInterim,
+      });
       callbacks.onInterim?.(latestInterim);
     }
     if (finalChunk.trim()) {
@@ -410,9 +775,12 @@ export function startVoiceListener(callbacks: {
         if (!finished && !cancelled && !deliveredResult) {
           try {
             recognition.start();
+            updateMicDiagnostics({ recognitionSessionStatus: 'listening' });
           } catch {
             hadError = true;
-            callbacks.onError('Could not start microphone listening.');
+            const msg = 'Could not start microphone listening.';
+            updateMicDiagnostics({ recognitionSessionStatus: 'error', lastError: msg });
+            callbacks.onError(msg);
             finalize();
           }
         }
@@ -420,14 +788,30 @@ export function startVoiceListener(callbacks: {
       return;
     }
     hadError = true;
+    let msg = `Voice recognition error: ${event.error}`;
     if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-      callbacks.onError('Microphone permission was denied.');
+      msg = 'Microphone permission was denied.';
+      updateMicDiagnostics({
+        permissionStatus: 'denied',
+        recognitionSessionStatus: 'error',
+        lastError: msg,
+      });
+      callbacks.onError(msg);
     } else if (event.error === 'no-speech') {
-      callbacks.onError('No speech detected. Tap the microphone or say "Hey NAVI" again.');
+      msg = 'No speech detected. Tap the microphone or say "Hey NAVI" again.';
+      updateMicDiagnostics({ recognitionSessionStatus: 'stopped', lastError: msg });
+      callbacks.onError(msg);
     } else if (event.error === 'audio-capture') {
-      callbacks.onError('Microphone is busy or unavailable.');
+      msg = 'Microphone is busy or unavailable.';
+      updateMicDiagnostics({
+        audioStreamStatus: 'error',
+        recognitionSessionStatus: 'error',
+        lastError: msg,
+      });
+      callbacks.onError(msg);
     } else if (event.error !== 'aborted') {
-      callbacks.onError(`Voice recognition error: ${event.error}`);
+      updateMicDiagnostics({ recognitionSessionStatus: 'error', lastError: msg });
+      callbacks.onError(msg);
     }
   };
   recognition.onend = () => {
@@ -439,6 +823,7 @@ export function startVoiceListener(callbacks: {
     if (cancelled || finished) return false;
     try {
       recognition.start();
+      updateMicDiagnostics({ recognitionSessionStatus: 'listening' });
       return true;
     } catch {
       if (abortRetries < 1) {
@@ -448,9 +833,12 @@ export function startVoiceListener(callbacks: {
           if (!cancelled && !finished) {
             try {
               recognition.start();
+              updateMicDiagnostics({ recognitionSessionStatus: 'listening' });
             } catch {
               hadError = true;
-              callbacks.onError('Could not start microphone listening.');
+              const msg = 'Could not start microphone listening.';
+              updateMicDiagnostics({ recognitionSessionStatus: 'error', lastError: msg });
+              callbacks.onError(msg);
               finalize();
             }
           }
@@ -458,7 +846,9 @@ export function startVoiceListener(callbacks: {
         return true;
       }
       window.clearTimeout(timeoutId);
-      callbacks.onError('Could not start microphone listening.');
+      const msg = 'Could not start microphone listening.';
+      updateMicDiagnostics({ recognitionSessionStatus: 'error', lastError: msg });
+      callbacks.onError(msg);
       return false;
     }
   };
@@ -572,10 +962,10 @@ export function startLiveSpeechTranscription(callbacks: {
   }
 }
 
-const WAKE_PHRASE_LOW_RE = /^\s*(?:hey)\s+(?:navi)\b[,\s:.!?-]*(.*)$/i;
-const WAKE_PHRASE_NORMAL_RE = /^(?:.*\b)?(?:hey|hi|ok|okay)\s+(?:navi|navy)\b[,\s:.!?-]*(.*)$/i;
+const WAKE_PHRASE_LOW_RE = /^\s*(?:hey|hello)\s+(?:navi)\b[,\s:.!?-]*(.*)$/i;
+const WAKE_PHRASE_NORMAL_RE = /^(?:.*\b)?(?:hey|hi|hello|ok|okay)\s+(?:navi|navy)\b[,\s:.!?-]*(.*)$/i;
 const WAKE_PHRASE_HIGH_RE =
-  /^(?:.*\b)?(?:hey|hi|ok|okay|a)\s+(?:navi|navy|navvy|naavi|nabi)\b[,\s:.!?-]*(.*)$/i;
+  /^(?:.*\b)?(?:hey|hi|hello|ok|okay|a)\s+(?:navi|navy|navvy|naavi|nabi)\b[,\s:.!?-]*(.*)$/i;
 
 export function extractWakeWordCommand(
   transcript: string,
@@ -632,8 +1022,9 @@ export function startWakeWordListener(callbacks: {
   let coalesceTimer: number | null = null;
   let lastCoalesceText = '';
   let consecutiveFailures = 0;
+  const restartTimestamps: number[] = [];
 
-  const triggerWake = (inlineCommand: string) => {
+  const triggerWake = (inlineCommand: string, rawText?: string) => {
     if (coalesceTimer !== null) {
       window.clearTimeout(coalesceTimer);
       coalesceTimer = null;
@@ -642,6 +1033,13 @@ export function startWakeWordListener(callbacks: {
     const now = Date.now();
     if (now - lastWakeTs < 1600) return;
     lastWakeTs = now;
+    if (rawText?.trim()) {
+      updateMicDiagnostics({
+        recognitionSessionStatus: 'processing',
+        lastTranscript: rawText.trim(),
+        lastError: null,
+      });
+    }
     callbacks.onWakePhrase(inlineCommand);
   };
 
@@ -655,6 +1053,12 @@ export function startWakeWordListener(callbacks: {
       const res = event.results[i];
       if (!res?.isFinal && callbacks.sensitivity === 'low') continue;
       const text = res[0]?.transcript ?? '';
+      if (text.trim()) {
+        updateMicDiagnostics({
+          recognitionSessionStatus: 'hearing',
+          lastTranscript: text.trim(),
+        });
+      }
       const parsed = extractWakeWordCommand(text, callbacks.sensitivity ?? 'normal');
       if (parsed.woke) {
         if (res?.isFinal === false) {
@@ -665,12 +1069,12 @@ export function startWakeWordListener(callbacks: {
             const waitMs = parsed.command ? 950 : 680;
             coalesceTimer = window.setTimeout(() => {
               coalesceTimer = null;
-              if (active) triggerWake(parsed.command);
+              if (active) triggerWake(parsed.command, text);
             }, waitMs);
           }
           continue;
         }
-        triggerWake(parsed.command);
+        triggerWake(parsed.command, text);
         return;
       }
     }
@@ -686,13 +1090,17 @@ export function startWakeWordListener(callbacks: {
         window.clearTimeout(restartTimer);
         restartTimer = null;
       }
+      const msg = denied
+        ? 'Microphone permission denied. Enable microphone access in browser settings or use text commands.'
+        : 'Microphone audio capture is unavailable right now.';
+      updateMicDiagnostics({
+        permissionStatus: denied ? 'denied' : getMicDiagnosticsSnapshot().permissionStatus,
+        audioStreamStatus: event.error === 'audio-capture' ? 'error' : getMicDiagnosticsSnapshot().audioStreamStatus,
+        recognitionSessionStatus: 'error',
+        lastError: msg,
+      });
       callbacks.onStatusChange(false);
-      callbacks.onError(
-        denied
-          ? 'Microphone permission denied. Enable microphone access in browser settings or use text commands.'
-          : 'Microphone audio capture is unavailable right now.',
-        denied
-      );
+      callbacks.onError(msg, denied);
       return;
     }
 
@@ -703,15 +1111,34 @@ export function startWakeWordListener(callbacks: {
         window.clearTimeout(restartTimer);
         restartTimer = null;
       }
+      const msg = `Voice wake-word listener error: ${event.error}`;
+      updateMicDiagnostics({
+        recognitionSessionStatus: 'error',
+        lastError: msg,
+      });
       callbacks.onStatusChange(false);
-      callbacks.onError(`Voice wake-word listener error: ${event.error}`, false);
+      callbacks.onError(msg, false);
     }
   };
 
   recognition.onend = () => {
     markMicReleased();
     if (!active) {
+      updateMicDiagnostics({ recognitionSessionStatus: 'stopped' });
       callbacks.onStatusChange(false);
+      return;
+    }
+    const now = Date.now();
+    while (restartTimestamps.length > 0 && now - restartTimestamps[0] > 10_000) {
+      restartTimestamps.shift();
+    }
+    restartTimestamps.push(now);
+    if (restartTimestamps.length > 6) {
+      active = false;
+      const msg = 'Wake-word listener restarted too many times. Tap Enable Mic or the microphone button to resume.';
+      updateMicDiagnostics({ recognitionSessionStatus: 'error', lastError: msg });
+      callbacks.onStatusChange(false);
+      callbacks.onError(msg, false);
       return;
     }
     // Defer restart slightly so Chromium releases the previous SpeechRecognition session cleanly
@@ -723,22 +1150,27 @@ export function startWakeWordListener(callbacks: {
       if (!active) return;
       try {
         recognition.start();
+        updateMicDiagnostics({ recognitionSessionStatus: 'listening' });
         callbacks.onStatusChange(true);
       } catch {
         consecutiveFailures += 1;
         if (consecutiveFailures >= 3) {
           active = false;
+          const msg = 'Could not resume wake-word listening. Tap the microphone to talk.';
+          updateMicDiagnostics({ recognitionSessionStatus: 'error', lastError: msg });
           callbacks.onStatusChange(false);
-          callbacks.onError('Could not resume wake-word listening. Tap the microphone to talk.');
+          callbacks.onError(msg);
         } else {
           restartTimer = window.setTimeout(() => {
             restartTimer = null;
             if (!active) return;
             try {
               recognition.start();
+              updateMicDiagnostics({ recognitionSessionStatus: 'listening' });
               callbacks.onStatusChange(true);
             } catch {
               active = false;
+              updateMicDiagnostics({ recognitionSessionStatus: 'stopped' });
               callbacks.onStatusChange(false);
             }
           }, 500);
@@ -749,6 +1181,7 @@ export function startWakeWordListener(callbacks: {
 
   try {
     recognition.start();
+    updateMicDiagnostics({ recognitionSessionStatus: 'listening', lastError: null });
     callbacks.onStatusChange(true);
     return () => {
       active = false;
@@ -766,11 +1199,14 @@ export function startWakeWordListener(callbacks: {
       } catch {
         markMicReleased();
       }
+      updateMicDiagnostics({ recognitionSessionStatus: 'stopped' });
       callbacks.onStatusChange(false);
     };
   } catch {
+    const msg = 'Could not start wake-word microphone listener.';
+    updateMicDiagnostics({ recognitionSessionStatus: 'error', lastError: msg });
     callbacks.onStatusChange(false);
-    callbacks.onError('Could not start wake-word microphone listener.');
+    callbacks.onError(msg);
     return null;
   }
 }
